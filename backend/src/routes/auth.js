@@ -260,7 +260,9 @@ router.patch('/me', requireAuth, async (req, res) => {
     try {
       const { rows } = await db.query('SELECT password FROM users WHERE id = $1', [req.user.id]);
       const valid = await bcrypt.compare(current_password, rows[0]?.password ?? '');
-      if (!valid) return res.status(401).json({ error: 'Current password is incorrect' });
+      // 400, not 401: the session is valid, the form field is wrong. Clients sign the
+      // user out on 401/403 (extension 2.2.0), so this must not look like an auth failure.
+      if (!valid) return res.status(400).json({ error: 'Current password is incorrect' });
     } catch (err) {
       return res.status(500).json({ error: 'Internal server error' });
     }

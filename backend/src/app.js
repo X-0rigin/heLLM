@@ -17,6 +17,7 @@ const usersRoutes      = require('./routes/users');
 const groupsRoutes     = require('./routes/groups');
 const searchRoutes     = require('./routes/search');
 const contactRoutes    = require('./routes/contact');
+const { seedOrg }      = require('./services/seedOrg');
 
 const app = express();
 app.set('trust proxy', 1); // trust Railway/Cloudflare proxy for X-Forwarded-For
@@ -66,13 +67,31 @@ app.use(express.json({ limit: '64kb' }));
 // ── Routes ────────────────────────────────────────────────────────────────────
 app.get('/health', (_req, res) => res.json({ status: 'ok' }));
 
-app.get('/api/health', (req, res) => {
-  res.json({
-    status: 'ok',
+// Hits the database (ground rule 6). /health above stays static for the platform's
+// liveness probe; this one is the readiness signal. Unauthenticated and costs a pool
+// checkout per call, so it carries its own limiter (ground rule 11).
+const healthLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many health checks. Try again later.' },
+});
+
+app.get('/api/health', healthLimiter, async (req, res) => {
+  const start = Date.now();
+  const base = {
     version: '2.0.0',
     timestamp: new Date().toISOString(),
     environment: process.env.NODE_ENV,
-  });
+  };
+  try {
+    await db.query('SELECT 1');
+    res.json({ ...base, status: 'ok', db: { ok: true, latency_ms: Date.now() - start } });
+  } catch (err) {
+    console.error('[health] DB unreachable:', err.message);
+    res.status(503).json({ ...base, status: 'degraded', db: { ok: false, latency_ms: Date.now() - start } });
+  }
 });
 
 // ── One-time setup endpoint ───────────────────────────────────────────────────
@@ -91,7 +110,7 @@ app.post('/api/setup', setupLimiter, async (req, res) => {
     return res.status(503).json({ error: 'Setup is not configured on this server.' });
   }
 
-  const { secret, email, password } = req.body;
+  const { secret, email, password, org_name } = req.body;
 
   if (typeof secret !== 'string' || secret !== process.env.SETUP_SECRET) {
     return res.status(401).json({ error: 'Unauthorized' });
@@ -105,23 +124,62 @@ app.post('/api/setup', setupLimiter, async (req, res) => {
     return res.status(400).json({ error: 'password must be at least 8 characters' });
   }
 
+  // organisations.admin_email is VARCHAR(255); users.email is the login identity.
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+    return res.status(400).json({ error: 'Invalid email format' });
+  }
+
+  if (org_name !== undefined && (typeof org_name !== 'string' || org_name.trim().length === 0 || org_name.length > 255)) {
+    return res.status(400).json({ error: 'org_name must be a non-empty string of at most 255 characters' });
+  }
+
+  const cleanEmail = email.toLowerCase().trim();
+  const orgName    = org_name ? org_name.trim() : 'heLLM';
+
   try {
-    // One-time use: refuse if any admin user already exists
-    const { rows } = await db.query(`SELECT id FROM users WHERE role = 'admin' LIMIT 1`);
-    if (rows.length > 0) {
+    const hash = await bcrypt.hash(password, 12);
+
+    // Organisation, admin user and default policy are created together or not at
+    // all: users.org_id is NOT NULL (019) and an org without its seed makes
+    // /api/policy answer with zero rules.
+    const result = await db.withTransaction(async (client) => {
+      // One-time use: refuse if any admin user already exists. A plain SELECT inside
+      // a READ COMMITTED transaction does not serialise two concurrent calls (neither
+      // sees the other's uncommitted admin), so take a transaction-scoped advisory
+      // lock first: the second caller waits for the first to commit, then sees it.
+      await client.query(`SELECT pg_advisory_xact_lock(hashtext('api_setup'))`);
+      const existing = await client.query(`SELECT id FROM users WHERE role = 'admin' LIMIT 1`);
+      if (existing.rows.length > 0) return { alreadyDone: true };
+
+      const orgRes = await client.query(
+        `INSERT INTO organisations (name, admin_email, subscription_status, plan, signup_source)
+         VALUES ($1, $2, 'active', 'enterprise', 'invited')
+         RETURNING id`,
+        [orgName, cleanEmail]
+      );
+      const orgId = orgRes.rows[0].id;
+
+      const userRes = await client.query(
+        `INSERT INTO users (email, password, name, role, status, can_access_console, password_needs_reset, activated_at, org_id)
+         VALUES ($1, $2, NULL, 'admin', 'active', true, false, NOW(), $3)
+         RETURNING id`,
+        [cleanEmail, hash, orgId]
+      );
+
+      await seedOrg(orgId, { orgName, client });
+      return { orgId, userId: userRes.rows[0].id };
+    });
+
+    if (result.alreadyDone) {
       return res.status(409).json({ error: 'Setup has already been completed.' });
     }
 
-    const hash = await bcrypt.hash(password, 12);
-
-    await db.query(
-      `INSERT INTO users (email, password, role) VALUES ($1, $2, 'admin')`,
-      [email.toLowerCase().trim(), hash]
-    );
-
-    console.log('[setup] Admin user created:', email);
-    res.json({ success: true, email: email.toLowerCase().trim() });
+    console.log('[setup] Admin user created:', cleanEmail, 'org:', result.orgId);
+    res.json({ success: true, email: cleanEmail, org_id: result.orgId });
   } catch (err) {
+    if (err.code === '23505') {
+      return res.status(409).json({ error: 'A user with that email already exists' });
+    }
     console.error('[setup]', err.message);
     res.status(500).json({ error: 'Internal server error' });
   }

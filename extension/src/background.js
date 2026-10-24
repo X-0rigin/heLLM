@@ -34,6 +34,21 @@ async function getAuthHeaders() {
   return { Authorization: 'Bearer ' + hellm_token };
 }
 
+// Any 401 or 403 from the backend means this token no longer identifies a user the
+// server will serve (expired, revoked, deactivated, insufficient role). Drop it so
+// policy sync and violation reporting stop until the employee signs in again, and
+// leave a marker so the popup can say why it is showing the login screen.
+// The cached policy is NOT cleared: enforcement stays on last-known-good (rule 7).
+function isAuthFailure(status) {
+  return status === 401 || status === 403;
+}
+
+async function handleAuthFailure(status, context) {
+  console.warn(`[heLLM background] ${context} returned ${status} — signing out.`);
+  await chrome.storage.local.remove(['hellm_token', 'hellm_user_name', 'hellm_user_org']);
+  await chrome.storage.local.set({ hellm_auth_error: { status, context, at: Date.now() } });
+}
+
 // ── Fetch and store policy ────────────────────────────────────────────────────
 async function fetchAndStorePolicy() {
   try {
@@ -49,9 +64,8 @@ async function fetchAndStorePolicy() {
     // Org/identity are derived from the token server-side; no email param needed.
     const response = await fetch(`${API_BASE}/policy`, { headers });
 
-    if (response.status === 401) {
-      console.warn('[heLLM background] Token expired — clearing.');
-      await chrome.storage.local.remove('hellm_token');
+    if (isAuthFailure(response.status)) {
+      await handleAuthFailure(response.status, 'Policy sync');
       return;
     }
 
@@ -117,9 +131,8 @@ async function reportViolation(payload) {
       },
       body: JSON.stringify(body),
     });
-    if (res.status === 401) {
-      console.warn('[heLLM background] Violation report unauthorised — clearing stale token.');
-      await chrome.storage.local.remove('hellm_token');
+    if (isAuthFailure(res.status)) {
+      await handleAuthFailure(res.status, 'Violation report');
     } else if (!res.ok) {
       console.warn('[heLLM background] Violation report failed:', res.status);
     }

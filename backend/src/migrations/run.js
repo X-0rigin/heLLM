@@ -37,14 +37,20 @@ async function waitForDB(pool, retries = 10, delay = 3000) {
 }
 
 async function migrate() {
+  // PGSSLMODE=disable turns TLS off for a local Postgres (same rule as src/db.js);
+  // never honoured in production, so a stray .env value cannot downgrade a prod run.
+  const disableSsl = process.env.PGSSLMODE === 'disable' && process.env.NODE_ENV !== 'production';
   const pool = new Pool({
     connectionString: process.env.DATABASE_URL,
-    ssl: { rejectUnauthorized: false },
+    ssl: disableSsl ? false : { rejectUnauthorized: false },
   });
 
   await waitForDB(pool);
 
   const client = await pool.connect();
+  // Migrations report what they normalised/backfilled via RAISE NOTICE; without a
+  // listener pg drops those, and the deploy log would show only "complete".
+  client.on('notice', (n) => console.log(`   notice: ${n.message}`));
 
   try {
     // Ensure migrations tracking table exists

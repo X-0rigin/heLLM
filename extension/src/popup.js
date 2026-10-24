@@ -69,16 +69,75 @@ async function getToken() {
   return data[TOKEN_KEY] || null;
 }
 
+function isAuthFailure(status) {
+  return status === 401 || status === 403;
+}
+
+// A 401/403 anywhere means the session is over: drop the token (background.js does
+// the same for its own calls) and remember why, so the login screen can say so.
+async function clearSession(status, context) {
+  await chrome.storage.local.remove([TOKEN_KEY, 'hellm_user_name', 'hellm_user_org']);
+  if (status) {
+    await chrome.storage.local.set({ hellm_auth_error: { status: status, context: context, at: Date.now() } });
+  }
+}
+
+// Logged-out state. Explains a server-side sign-out when one was recorded.
+async function showLoggedOut() {
+  showView('login');
+  document.getElementById('login-password').value = '';
+  document.getElementById('login-error').textContent = '';
+
+  var stored = await chrome.storage.local.get('hellm_auth_error');
+  var authError = stored.hellm_auth_error || null;
+  var titleEl = document.getElementById('login-title');
+  var subEl   = document.getElementById('login-subtitle');
+  if (authError && authError.status === 403) {
+    titleEl.textContent = 'Signed out';
+    subEl.textContent   = 'Your access was revoked or your account is inactive. Contact your administrator.';
+  } else if (authError) {
+    titleEl.textContent = 'Session expired';
+    subEl.textContent   = 'Sign in again to keep protection in sync.';
+  } else {
+    titleEl.textContent = 'Sign in';
+    subEl.textContent   = 'Enter your credentials to continue';
+  }
+}
+
+// Authenticated request from the popup. On 401/403 it ends the session, switches to
+// the logged-out view and returns null; callers stop rendering the main view.
+async function authedFetch(path, opts) {
+  var token = await getToken();
+  if (!token) {
+    // background.js may have ended the session while the popup was open
+    await showLoggedOut();
+    return null;
+  }
+  var options = Object.assign({}, opts || {});
+  options.headers = Object.assign({}, options.headers || {}, { Authorization: 'Bearer ' + token });
+  var res = await fetch(API_BASE + path, options);
+  if (isAuthFailure(res.status)) {
+    await clearSession(res.status, path);
+    await showLoggedOut();
+    return null;
+  }
+  return res;
+}
+
+// Resolves to { user } on success, { authFailed: true, status } on 401/403, and
+// { unreachable: true } when the API cannot be reached or errors. Only the auth
+// failure ends the session: an outage must not log the employee out.
 async function validateToken(token) {
   try {
     var res = await fetch(API_BASE + '/auth/me', {
       headers: { Authorization: 'Bearer ' + token }
     });
-    if (!res.ok) return null;
+    if (isAuthFailure(res.status)) return { authFailed: true, status: res.status };
+    if (!res.ok) return { unreachable: true };
     var data = await res.json();
-    return data.user;
+    return { user: data.user };
   } catch (e) {
-    return null;
+    return { unreachable: true };
   }
 }
 
@@ -109,10 +168,15 @@ function setupLogin() {
       if (!res.ok) throw new Error(data.error || 'Login failed');
 
       await chrome.storage.local.set({ hellm_token: data.token, hellm_user_email: email });
+      await chrome.storage.local.remove('hellm_auth_error');
       chrome.runtime.sendMessage({ type: 'REFETCH_POLICY' });
 
-      var user = await validateToken(data.token);
-      initMain(user);
+      var check = await validateToken(data.token);
+      if (check.authFailed) {
+        await clearSession(check.status, '/auth/me');
+        throw new Error('Signed in, but the server rejected the session. Contact your administrator.');
+      }
+      initMain(check.user || null);
     } catch (e) {
       errEl.textContent = e.message;
       btn.disabled = false;
@@ -170,15 +234,12 @@ function setupPasswordChange() {
     saveBtn.textContent = 'Saving\u2026';
 
     try {
-      var token = await getToken();
-      var res = await fetch(API_BASE + '/auth/me', {
+      var res = await authedFetch('/auth/me', {
         method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: 'Bearer ' + token,
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ current_password: cur, new_password: nw }),
       });
+      if (!res) return; // session ended; logged-out view is already showing
       var data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to update password');
 
@@ -198,13 +259,9 @@ function setupPasswordChange() {
 
 function setupSignOut() {
   document.getElementById('signout-btn').addEventListener('click', async function () {
-    await chrome.storage.local.remove([TOKEN_KEY, 'hellm_user_email', 'hellm_user_name', 'hellm_user_org']);
-    showView('login');
+    await chrome.storage.local.remove([TOKEN_KEY, 'hellm_user_email', 'hellm_user_name', 'hellm_user_org', 'hellm_auth_error']);
+    await showLoggedOut();
     document.getElementById('login-email').value = '';
-    document.getElementById('login-password').value = '';
-    document.getElementById('login-error').textContent = '';
-    document.getElementById('login-title').textContent = 'Sign in';
-    document.getElementById('login-subtitle').textContent = 'Enter your credentials to continue';
   });
 }
 
@@ -234,10 +291,12 @@ async function initMain(user) {
     // Show password reset banner if needed
     if (user.password_needs_reset) {
       document.getElementById('reset-banner').style.display = '';
-      document.getElementById('reset-banner-change').addEventListener('click', function (e) {
+      // onclick (not addEventListener): initMain re-runs after sign-out/sign-in in the
+      // same popup, and property assignment replaces the handler instead of stacking.
+      document.getElementById('reset-banner-change').onclick = function (e) {
         e.preventDefault();
         document.getElementById('change-pw-btn').click();
-      });
+      };
     }
   }
 
@@ -288,11 +347,10 @@ async function initMain(user) {
 
   // Fetch LLM status from backend
   var llmStatus = 'allowed';
-  var token = await getToken();
-  var authHeaders = token ? { Authorization: 'Bearer ' + token } : {};
 
   try {
-    var res = await fetch(API_BASE + '/llms', { headers: authHeaders });
+    var res = await authedFetch('/llms');
+    if (!res) return; // session ended mid-render; logged-out view is showing
     if (res.ok) {
       var data = await res.json();
       var llmList = data.llms || [];
@@ -306,13 +364,10 @@ async function initMain(user) {
     }
   } catch (_) {}
 
-  // Fetch policy → rule count
+  // Fetch policy → rule count (identity comes from the token server-side)
   try {
-    var stored = await chrome.storage.local.get('hellm_user_email');
-    var policyUrl = stored.hellm_user_email
-      ? API_BASE + '/policy?email=' + encodeURIComponent(stored.hellm_user_email)
-      : API_BASE + '/policy';
-    var res2 = await fetch(policyUrl, { headers: authHeaders });
+    var res2 = await authedFetch('/policy');
+    if (!res2) return;
     if (res2.ok) {
       var data2 = await res2.json();
       ruleEl.textContent = data2.rules ? data2.rules.length : '\u2014';
@@ -332,22 +387,21 @@ async function initMain(user) {
     }
   }
 
-  // Toggle listener (admin only)
-  if (isAdmin) {
-    toggle.addEventListener('change', function () {
-      var en = toggle.checked;
-      chrome.storage.sync.set({ hellm_enabled: en });
-      updateStatusCard(en, llm, llmStatus);
-      if (tab && tab.id) {
-        chrome.tabs.sendMessage(tab.id, { type: 'SET_ENABLED', enabled: en }).catch(function () {});
-      }
-    });
-  }
+  // Toggle listener (admin only). Property assignment so re-running initMain
+  // replaces the handler rather than adding a second one.
+  toggle.onchange = isAdmin ? function () {
+    var en = toggle.checked;
+    chrome.storage.sync.set({ hellm_enabled: en });
+    updateStatusCard(en, llm, llmStatus);
+    if (tab && tab.id) {
+      chrome.tabs.sendMessage(tab.id, { type: 'SET_ENABLED', enabled: en }).catch(function () {});
+    }
+  } : null;
 
   // Open console button (admin only)
-  document.getElementById('console-btn').addEventListener('click', function () {
+  document.getElementById('console-btn').onclick = function () {
     chrome.tabs.create({ url: CONSOLE_URL });
-  });
+  };
 }
 
 // ── Init ──────────────────────────────────────────────────────────────────────
@@ -359,13 +413,20 @@ async function initMain(user) {
 
   var token = await getToken();
   if (token) {
-    var user = await validateToken(token);
-    if (user) { initMain(user); return; }
-    // Token invalid or expired — clear it
-    await chrome.storage.local.remove(TOKEN_KEY);
+    var check = await validateToken(token);
+    if (check.user) { initMain(check.user); return; }
+    if (check.authFailed) {
+      await clearSession(check.status, '/auth/me');
+    }
+    // Unreachable: keep the token so background.js keeps enforcing last-known-good,
+    // and show the login screen with an explanation.
   }
 
-  showView('login');
+  await showLoggedOut();
+  if (token && check && check.unreachable) {
+    document.getElementById('login-subtitle').textContent =
+      'Cannot reach heLLM right now. Protection continues with the last synced policy.';
+  }
 
   // Pre-fill email — check storage first (background.js may have auto-detected),
   // then fall back to chrome.identity directly
@@ -390,8 +451,11 @@ async function initMain(user) {
 
   if (email) {
     document.getElementById('login-email').value = email;
-    document.getElementById('login-title').textContent = 'Welcome back';
-    document.getElementById('login-subtitle').textContent = email;
+    var storedErr = await chrome.storage.local.get('hellm_auth_error');
+    if (!storedErr.hellm_auth_error && !(token && check && check.unreachable)) {
+      document.getElementById('login-title').textContent = 'Welcome back';
+      document.getElementById('login-subtitle').textContent = email;
+    }
     document.getElementById('login-password').focus();
     if (source === 'auto') {
       document.getElementById('email-status').textContent = '\u2713 Auto-detected from Google';

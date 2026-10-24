@@ -246,7 +246,7 @@ source** for password users (see flows).
    in one transaction: find `devices.device_id`.
    - Absent: INSERT `users(auth_kind='device')`, INSERT `organisations(kind='personal',
      plan='free', subscription_status='active', signup_source='device')`, INSERT
-     `memberships(owner)`, INSERT `devices`, run `seedOrg(client, …)`, write the
+     `memberships(owner)`, INSERT `devices`, run `seedOrg(orgId, { orgName, client })`, write the
      `device.registered` audit row (details carry `devices.id`, not `device_id`). Any
      failure rolls everything back and returns 5xx; **a personal org is never committed
      unseeded**, because an unseeded org makes `/api/policy` return `rules: []`, which the
@@ -498,26 +498,34 @@ Rules for every file, because of how `run.js` behaves:
 | 026 | `026_transfers.sql` | Create `transfers` with `UUID id DEFAULT gen_random_uuid()`, `org_id INTEGER NOT NULL ON DELETE CASCADE`, `user_id INTEGER NULL ON DELETE SET NULL`, `context_id UUID NOT NULL ON DELETE CASCADE`, `status` CHECK default `pending`, `error_message`, both indexes |
 | 027 | `027_users_drop_role.sql` | **Ships only after the cutover commit below.** Starts with a data guard: `DO $$ … IF EXISTS (SELECT 1 FROM users u LEFT JOIN memberships m ON m.user_id = u.id AND m.org_id = u.org_id WHERE m.user_id IS NULL) THEN RAISE EXCEPTION … END IF …$$` (the same SELECT is run against production and must return zero rows before pushing, because a `RAISE` here crash-loops); then `ALTER TABLE users DROP COLUMN IF EXISTS role` |
 
+**Done in the pre-port hardening commit** (2026-10-24, with migration 020):
+`db.withTransaction(fn)`; `seedOrg(orgId, { orgName, client })` takes the transaction
+client; `/api/setup` and `scripts/create-admin.js` create org + admin + seed in one
+transaction (setup serialised with an advisory lock; the script refuses to promote a
+non-admin without `ADMIN_PROMOTE=1`); `/api/health` pings the DB (rate limited);
+`PATCH /api/auth/me` returns 400, not 401, for a wrong current password; extension
+2.2.0 signs out on any 401/403 from the backend. Migration 019 was also made safe on an
+empty database (it deletes the fixture rows instead of adopting them).
+
 **The cutover commit** (code, between 026 and 027; one commit because its parts cannot
 be live without each other):
 
-- `db.js` gains `withTransaction(fn)` that checks out one client; `seedOrg(client, …)`
-  and the audit writer take that client. Today `seedOrg` and `logEvent` use the pool,
-  so they cannot join a transaction and would hit a 23503 on the uncommitted org row.
+- The audit writer takes the transaction client (`seedOrg` already does).
 - `POST /api/devices/register` with its rate limiter, the claim step in
-  `/api/auth/login`, and signup/invite/setup moved onto `withTransaction`, each
-  inserting the membership row alongside the user. `users.role` keeps being written
-  (mirrored) until 027.
+  `/api/auth/login`, and signup/invite moved onto `withTransaction`, each inserting
+  the membership row alongside the user. `users.role` keeps being written (mirrored)
+  until 027.
 - `requireAuth` membership + device check with the compatibility rules in 3.2;
   `requireRole` with the `org_kind`/`auth_kind` denial; login and register refusing
-  `status <> 'active'`.
-- `/api/contexts` mounted with its own body limit; `/api/health` DB ping and a startup
-  `SELECT 1` probe; `scripts/create-admin.js` fixed (appendix 1).
+  `status <> 'active'`. Auth-middleware denials carry a stable `code` so clients can
+  tell them from route-level errors.
+- `/api/contexts` mounted with its own body limit; a startup `SELECT 1` probe.
 - Dashboard: role picker gains `owner` (display only).
 
 **Extension release** (precedes the backend returning `403` identity codes): device id,
-`ensureRegistered`, the 401/403 rules in 3.2, `device_id` + current token sent on login,
-fresh `device_id` on sign-out.
+`ensureRegistered`, the 401/403 rules in 3.2 (2.2.0 already signs out on any 401/403;
+the identity-code distinction comes with the backend `code` field), `device_id` +
+current token sent on login, fresh `device_id` on sign-out.
 
 ---
 
@@ -525,15 +533,16 @@ fresh `device_id` on sign-out.
 
 Facts only, recorded here because the plan above has to account for them.
 
-1. `POST /api/setup` and `scripts/create-admin.js` insert into `users` without
-   `org_id`. Since migration 019 made `users.org_id NOT NULL`, both fail. The script
-   also uses `ON CONFLICT (admin_email)` and `organisations.admin_email` has no unique
-   constraint, so it fails earlier still.
+1. *(resolved 2026-10-24)* `POST /api/setup` and `scripts/create-admin.js` inserted
+   into `users` without `org_id` and failed after 019; the script also used
+   `ON CONFLICT (admin_email)` with no such constraint. Both now create the
+   organisation and admin in one transaction.
 2. `users.org_id` is `NOT NULL` with `ON DELETE SET NULL` (migration 017 then 019).
 3. `users.role` has DB default `'admin'` and no CHECK; every code path sets it
    explicitly, but a raw insert that forgets gets the highest role.
-4. heLLM `/api/health` and `/health` return a static `200`, contrary to ground rule 6,
-   and there is no startup DB probe or env validation.
+4. *(partly resolved 2026-10-24)* `/api/health` now pings the DB and returns 503 when
+   it fails; `/health` stays static for the liveness probe. There is still no startup
+   DB probe or env validation.
 5. Bearer's register does three inserts plus the audit write without a transaction;
    a crash after the user insert leaves a user with no org, which the route then
    reports as `500 device_user_has_no_membership`. The port must use one transaction.
@@ -546,7 +555,14 @@ Facts only, recorded here because the plan above has to account for them.
    log in and mint tokens today.
 10. `PATCH /api/users/:id` changes `role` without touching `can_access_console`, so the
     two can disagree on existing rows.
-11. The heLLM extension clears its token only on `401`; a `403` is treated as a
-    transient failed sync and the token is kept, so any new server-side denial that
-    returns `403` is invisible to installed extensions.
+11. *(resolved in extension 2.2.0, pending store rollout)* Extensions before 2.2.0
+    clear their token only on `401` and keep it on `403`. The backend must not rely on
+    `403` denials until 2.2.0 is the installed majority.
 12. `backend/.env.example` advertises `EXTENSION_API_KEY`, which nothing reads.
+13. Migration 011 seeded three employees (`alice|bob|carol@acme.com`) with the public
+    bcrypt hash of `changeme`, and 001/006 seeded fake rules, 150 fake violations and an
+    'Acme Corp' settings row. On a fresh database 019 now deletes them, but production
+    ran 011 before that change, so those three known-password, extension-capable
+    logins may still exist in the production org. Check with
+    `SELECT id, email, status FROM users WHERE email LIKE '%@acme.com'` and remove them
+    in the next migration if present.

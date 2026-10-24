@@ -1,6 +1,6 @@
 {
   "name": "hellm-extension",
-  "version": "2.1.1",
+  "version": "2.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,5 +9,8 @@
   },
   "devDependencies": {
     "esbuild": "^0.25.0"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

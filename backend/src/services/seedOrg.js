@@ -55,14 +55,19 @@ const DEFAULT_LLMS = [
 
 // Seeds default rules + LLMs + a settings row for a freshly-created org.
 // Idempotent: skips rows that already exist (so callers can safely retry).
-async function seedOrg(orgId, { orgName } = {}) {
+//
+// `client`: pass the client from db.withTransaction so the seed commits (or rolls
+// back) together with the organisation row. Without it the seed runs on the pool,
+// i.e. on other connections, which cannot see an uncommitted org row.
+async function seedOrg(orgId, { orgName, client } = {}) {
   if (!Number.isInteger(orgId) || orgId < 1) {
     throw new Error('seedOrg: orgId must be a positive integer');
   }
+  const q = client ? client.query.bind(client) : db.query;
 
   // Rules — keyword+rule_type is the natural key
   for (const r of DEFAULT_RULES) {
-    await db.query(
+    await q(
       `INSERT INTO rules (org_id, keyword, action, note, rule_type, label, scope)
        VALUES ($1, $2, $3, $4, $5, $6, 'org')
        ON CONFLICT DO NOTHING`,
@@ -72,7 +77,7 @@ async function seedOrg(orgId, { orgName } = {}) {
 
   // LLMs — (org_id, domain) is unique
   for (const l of DEFAULT_LLMS) {
-    await db.query(
+    await q(
       `INSERT INTO llms (org_id, name, domain, status, logo_key)
        VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (org_id, domain) DO NOTHING`,
@@ -81,7 +86,7 @@ async function seedOrg(orgId, { orgName } = {}) {
   }
 
   // Settings — one row per org
-  await db.query(
+  await q(
     `INSERT INTO settings (org_id, org_name, notification_email)
      VALUES ($1, $2, '')
      ON CONFLICT (org_id) DO NOTHING`,

@@ -18,8 +18,10 @@ const groupsRoutes     = require('./routes/groups');
 const searchRoutes     = require('./routes/search');
 const contactRoutes    = require('./routes/contact');
 const devicesRoutes    = require('./routes/devices');
+const contextsRoutes   = require('./routes/contexts');
 const { seedOrg }      = require('./services/seedOrg');
 const { emailProblem } = require('./services/validation');
+const { requireAuth }  = require('./middleware/auth');
 
 const app = express();
 app.set('trust proxy', 1); // trust Railway/Cloudflare proxy for X-Forwarded-For
@@ -64,7 +66,12 @@ app.use(cors({
 }));
 
 // ── Body parsing — enforce size limit to prevent payload flooding ──────────────
-app.use(express.json({ limit: '64kb' }));
+// /api/contexts carries full transcripts and gets its own, larger limit at its
+// mount point; every other route keeps the small global one. requireAuth runs
+// BEFORE that parser so anonymous callers never make the server buffer a large body.
+const CONTEXTS_PATH = '/api/contexts';
+const jsonSmall = express.json({ limit: '64kb' });
+app.use((req, res, next) => (req.path.startsWith(CONTEXTS_PATH) ? next() : jsonSmall(req, res, next)));
 
 // ── Routes ────────────────────────────────────────────────────────────────────
 app.get('/health', (_req, res) => res.json({ status: 'ok' }));
@@ -194,6 +201,7 @@ app.post('/api/setup', setupLimiter, async (req, res) => {
 
 app.use('/api/auth',       authRoutes);
 app.use('/api/devices',    devicesRoutes);
+app.use(CONTEXTS_PATH,     requireAuth, express.json({ limit: '2mb' }), contextsRoutes);
 app.use('/api/policy',     policyRoutes);
 app.use('/api/violations', violationsRoutes);
 app.use('/api/rules',      rulesRoutes);
@@ -208,6 +216,14 @@ app.use('/api/search',     searchRoutes);
 // ── Error handlers ────────────────────────────────────────────────────────────
 app.use((_req, res) => res.status(404).json({ error: 'Not found' }));
 app.use((err, _req, res, _next) => {
+  // Body-parser errors carry a 4xx status and a type; surface them as such rather
+  // than as a 500 (an oversized or malformed body is the caller's fault).
+  if (err.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'Request body too large', code: 'payload_too_large' });
+  }
+  if (err.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'Malformed JSON body', code: 'malformed_json' });
+  }
   console.error('[error]', err.message);
   res.status(500).json({ error: 'Internal server error' });
 });

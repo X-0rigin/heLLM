@@ -44,8 +44,8 @@ for (const f of ['popup.html', 'popup.css', 'manifest.json']) {
 }
 
 // ── Copy assets ──────────────────────────────────────────────────────────────
-if (existsSync('styx-logo.png')) {
-  copyFileSync('styx-logo.png', join(dist, 'styx-logo.png'))
+if (existsSync('hellm-logo.png')) {
+  copyFileSync('hellm-logo.png', join(dist, 'hellm-logo.png'))
 }
 
 // ── Copy icons ───────────────────────────────────────────────────────────────

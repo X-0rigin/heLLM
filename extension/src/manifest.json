@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "STYX Guard — Enterprise AI Security",
+  "name": "heLLM Guard — Enterprise AI Security",
   "version": "2.1.1",
   "description": "Stop employees from leaking sensitive data to ChatGPT, Claude, and Gemini. Real-time DLP for AI tools.",
   "permissions": ["storage", "tabs", "activeTab", "scripting", "alarms", "identity", "identity.email", "notifications", "contextMenus"],
@@ -34,7 +34,7 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "STYX Guard",
+    "default_title": "heLLM Guard",
     "default_icon": {
       "16": "icons/icon-16.png",
       "48": "icons/icon-48.png"
@@ -42,7 +42,7 @@
   },
   "web_accessible_resources": [
     {
-      "resources": ["styx-logo.png"],
+      "resources": ["hellm-logo.png"],
       "matches": ["<all_urls>"]
     }
   ]

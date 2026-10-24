@@ -1,4 +1,4 @@
-// STYX content script — multi-LLM support
+// heLLM content script — multi-LLM support
 
 // ── Extension context guard ───────────────────────────────────────────────────
 function isExtensionValid() {
@@ -6,9 +6,9 @@ function isExtensionValid() {
 }
 
 function showRefreshBanner() {
-  if (document.querySelector('.styx-refresh-banner')) return;
+  if (document.querySelector('.hellm-refresh-banner')) return;
   const banner = document.createElement('div');
-  banner.className = 'styx-refresh-banner';
+  banner.className = 'hellm-refresh-banner';
   banner.style.cssText = [
     'position:fixed', 'top:0', 'left:0', 'right:0',
     'z-index:2147483647', 'background:#fffbeb',
@@ -18,7 +18,7 @@ function showRefreshBanner() {
     'border-bottom:1px solid #fcd34d', 'box-shadow:0 1px 4px rgba(0,0,0,0.08)',
   ].join(';');
   banner.innerHTML =
-    '<span>🔄 <strong>STYX Guard</strong> was updated. Please refresh this page to re-enable protection.</span>' +
+    '<span>🔄 <strong>heLLM Guard</strong> was updated. Please refresh this page to re-enable protection.</span>' +
     '<button style="padding:4px 12px;border-radius:6px;border:1px solid #d97706;' +
     'background:#fff;color:#92400e;font-size:12px;font-weight:600;cursor:pointer;"' +
     ' onclick="window.location.reload()">Refresh Now</button>';
@@ -26,10 +26,10 @@ function showRefreshBanner() {
 }
 
 if (!isExtensionValid()) {
-  console.warn('[STYX] Extension context invalid — stopping');
+  console.warn('[heLLM] Extension context invalid — stopping');
 } else {
 
-console.log(`[STYX content] Script loaded on: ${location.href}`);
+console.log(`[heLLM content] Script loaded on: ${location.href}`);
 // Supports: claude.ai, chatgpt.com, gemini.google.com,
 //           copilot.microsoft.com, chat.deepseek.com, perplexity.ai
 
@@ -133,12 +133,12 @@ function injectStyle() {
     #hellm-warn button:hover { background: #f3f4f6; border-color: #d1d5db; }
     #hellm-warn button.primary { background: #dc2626; color: #fff; border-color: #dc2626; font-weight: 600; }
     #hellm-warn button.primary:hover { background: #b91c1c; border-color: #b91c1c; }
-    #styx-overlay {
+    #hellm-overlay {
       position: fixed; inset: 0;
       z-index: 2147483646; background: rgba(15,17,23,0.45);
       backdrop-filter: blur(2px);
     }
-    #styx-warn-modal {
+    #hellm-warn-modal {
       position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
       z-index: 2147483647; background: #ffffff;
       border-radius: 14px; border-top: 3px solid #d97706;
@@ -146,34 +146,34 @@ function injectStyle() {
       padding: 24px; width: 400px;
       font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
     }
-    #styx-warn-modal .styx-warn-header {
+    #hellm-warn-modal .hellm-warn-header {
       display: flex; align-items: center; gap: 10px; margin-bottom: 10px;
     }
-    #styx-warn-modal .styx-warn-icon { font-size: 20px; }
-    #styx-warn-modal .styx-warn-title {
+    #hellm-warn-modal .hellm-warn-icon { font-size: 20px; }
+    #hellm-warn-modal .hellm-warn-title {
       font-size: 16px; font-weight: 700; color: #111827; margin: 0;
     }
-    #styx-warn-modal .styx-warn-body {
+    #hellm-warn-modal .hellm-warn-body {
       font-size: 13px; color: #6b7280; margin-bottom: 20px; line-height: 1.6;
     }
-    #styx-warn-modal .styx-warn-keyword { color: #d97706; font-weight: 700; }
-    #styx-warn-modal .styx-warn-buttons {
+    #hellm-warn-modal .hellm-warn-keyword { color: #d97706; font-weight: 700; }
+    #hellm-warn-modal .hellm-warn-buttons {
       display: flex; gap: 10px;
     }
-    #styx-warn-modal .styx-btn-proceed {
+    #hellm-warn-modal .hellm-btn-proceed {
       flex: 1; padding: 10px 20px; border-radius: 8px; border: none;
       background: #d97706; color: #ffffff; font-size: 13px; font-weight: 600;
       cursor: pointer; transition: background 0.15s;
       font-family: 'Inter', -apple-system, sans-serif;
     }
-    #styx-warn-modal .styx-btn-proceed:hover { background: #b45309; }
-    #styx-warn-modal .styx-btn-cancel {
+    #hellm-warn-modal .hellm-btn-proceed:hover { background: #b45309; }
+    #hellm-warn-modal .hellm-btn-cancel {
       flex: 1; padding: 10px 20px; border-radius: 8px;
       border: 1px solid #e5e7eb; background: #f9fafb;
       color: #374151; font-size: 13px; cursor: pointer; transition: background 0.15s;
       font-family: 'Inter', -apple-system, sans-serif;
     }
-    #styx-warn-modal .styx-btn-cancel:hover { background: #f3f4f6; }
+    #hellm-warn-modal .hellm-btn-cancel:hover { background: #f3f4f6; }
     #hellm-upload-warn {
       position: fixed; top: 20px; left: 50%; transform: translateX(-50%);
       z-index: 999999; background: #ffffff;
@@ -185,7 +185,7 @@ function injectStyle() {
       pointer-events: none;
     }
     #hellm-upload-warn strong { color: #dc2626; display: block; margin-bottom: 4px; font-size: 14px; font-weight: 700; }
-    #styx-redact-notice {
+    #hellm-redact-notice {
       position: fixed; bottom: 20px; right: 20px;
       z-index: 999999; background: #ffffff;
       border: 1px solid #e5e7eb; border-left: 3px solid #0d9488; color: #374151;
@@ -201,17 +201,17 @@ function injectStyle() {
 function refreshPolicy() {
   if (!chrome?.storage?.local) return;
   try {
-    chrome.storage.local.get(['styx_rules', 'styx_llms'], ({ styx_rules, styx_llms }) => {
+    chrome.storage.local.get(['hellm_rules', 'hellm_llms'], ({ hellm_rules, hellm_llms }) => {
       if (chrome.runtime.lastError) {
-        console.warn('[STYX] refreshPolicy error:', chrome.runtime.lastError.message);
+        console.warn('[heLLM] refreshPolicy error:', chrome.runtime.lastError.message);
         return;
       }
-      console.log('[STYX content] Rules loaded:', styx_rules);
-      policy = { rules: styx_rules || [], llms: styx_llms || [] };
-      console.log(`[STYX content] Policy received: ${policy.rules.length} rules.`);
+      console.log('[heLLM content] Rules loaded:', hellm_rules);
+      policy = { rules: hellm_rules || [], llms: hellm_llms || [] };
+      console.log(`[heLLM content] Policy received: ${policy.rules.length} rules.`);
     });
   } catch (e) {
-    console.warn('[STYX] refreshPolicy failed:', e);
+    console.warn('[heLLM] refreshPolicy failed:', e);
   }
 }
 
@@ -269,7 +269,7 @@ function hideUploadItems() {
         reportFileViolation('Screenshot capture attempted via menu');
       }
 
-      console.log('[STYX] Hidden upload item:', text);
+      console.log('[heLLM] Hidden upload item:', text);
     }
   });
 
@@ -284,19 +284,19 @@ function hideUploadItems() {
     el.setAttribute('style', 'display:none !important;');
     const group = el.closest('[role="group"]');
     if (group) group.setAttribute('style', 'display:none !important;');
-    console.log('[STYX] Hidden Radix item:', text);
+    console.log('[heLLM] Hidden Radix item:', text);
   });
 
   // Strategy 3: Toolbar attach/upload trigger buttons
   document.querySelectorAll(UPLOAD_BTN_SELECTORS).forEach(btn => {
-    console.log('[STYX] hiding upload button:', btn.getAttribute('aria-label') || btn.dataset.testid);
+    console.log('[heLLM] hiding upload button:', btn.getAttribute('aria-label') || btn.dataset.testid);
     forceHideEl(btn);
   });
 
   // Strategy 4: Gemini-specific upload buttons
   GEMINI_UPLOAD_SELECTORS.forEach(sel => {
     document.querySelectorAll(sel).forEach(el => {
-      console.log('[STYX] hiding Gemini upload button:', sel);
+      console.log('[heLLM] hiding Gemini upload button:', sel);
       forceHideEl(el);
     });
   });
@@ -323,7 +323,7 @@ function showUploadBlockBanner() {
   if (!document.getElementById('hellm-upload-warn')) {
     const div = document.createElement('div');
     div.id = 'hellm-upload-warn';
-    div.innerHTML = '<strong>\uD83D\uDEAB File upload blocked by STYX Guard</strong>' +
+    div.innerHTML = '<strong>\uD83D\uDEAB File upload blocked by heLLM Guard</strong>' +
       'Your organisation\'s policy prevents sharing files with AI tools.';
     document.body.appendChild(div);
   }
@@ -335,8 +335,8 @@ function showUploadBlockBanner() {
 }
 
 function reportFileViolation(description) {
-  console.log(`[STYX content] File upload blocked: ${description}`);
-  chrome.storage.local.get(['styx_user_email', 'styx_user_name'], ({ styx_user_email, styx_user_name }) => {
+  console.log(`[heLLM content] File upload blocked: ${description}`);
+  chrome.storage.local.get(['hellm_user_email', 'hellm_user_name'], ({ hellm_user_email, hellm_user_name }) => {
     chrome.runtime.sendMessage({
       type: 'REPORT_VIOLATION',
       payload: {
@@ -345,8 +345,8 @@ function reportFileViolation(description) {
         url: location.href,
         snippet: description,
         timestamp: new Date().toISOString(),
-        user_email: styx_user_email || null,
-        user_name:  styx_user_name  || null,
+        user_email: hellm_user_email || null,
+        user_name:  hellm_user_name  || null,
       }
     });
   });
@@ -424,7 +424,7 @@ function showBlockOverlay(llmName, redirectUrl) {
 
   const style = document.createElement('style');
   style.textContent = `
-    .styx-overlay {
+    .hellm-overlay {
       position: fixed; top: 0; left: 0;
       width: 100vw; height: 100vh;
       background: rgba(10,15,30,0.98);
@@ -432,33 +432,33 @@ function showBlockOverlay(llmName, redirectUrl) {
       display: flex; align-items: center; justify-content: center;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
-    .styx-card {
+    .hellm-card {
       text-align: center; max-width: 420px; padding: 40px 32px;
     }
-    .styx-logo {
+    .hellm-logo {
       display: block;
       height: 40px;
       width: auto;
       margin: 0 auto 20px;
       filter: brightness(0) invert(1);
     }
-    .styx-block-icon { font-size: 38px; display: block; margin-bottom: 14px; }
-    .styx-block-title {
+    .hellm-block-icon { font-size: 38px; display: block; margin-bottom: 14px; }
+    .hellm-block-title {
       font-size: 22px; font-weight: 700; color: #ef4444; margin-bottom: 10px;
     }
-    .styx-block-body {
+    .hellm-block-body {
       font-size: 14px; color: #94a3b8; line-height: 1.6; margin-bottom: 16px;
     }
-    .styx-block-llm {
+    .hellm-block-llm {
       display: inline-block; padding: 4px 16px;
       background: rgba(239,68,68,0.1);
       border: 1px solid rgba(239,68,68,0.3);
       border-radius: 20px; font-size: 13px; font-weight: 600;
       color: #ef4444; margin-bottom: 20px;
     }
-    .styx-block-redirect { font-size: 13px; color: #64748b; }
-    .styx-block-countdown { color: #00e5ff; font-weight: 700; }
-    .styx-block-contact {
+    .hellm-block-redirect { font-size: 13px; color: #64748b; }
+    .hellm-block-countdown { color: #00e5ff; font-weight: 700; }
+    .hellm-block-contact {
       font-size: 12px; color: #475569; margin-top: 16px; padding-top: 16px;
       border-top: 1px solid rgba(255,255,255,0.06);
     }
@@ -466,27 +466,27 @@ function showBlockOverlay(llmName, redirectUrl) {
   (document.head || document.documentElement).appendChild(style);
 
   const overlay = document.createElement('div');
-  overlay.className = 'styx-overlay';
+  overlay.className = 'hellm-overlay';
 
   const card = document.createElement('div');
-  card.className = 'styx-card';
-  const logoUrl = chrome.runtime.getURL('styx-logo.png');
-  card.innerHTML = '<img class="styx-logo" src="' + logoUrl + '" alt="STYX" />' +
-    '<span class="styx-block-icon">\uD83D\uDEAB</span>' +
-    '<h1 class="styx-block-title">Access Blocked</h1>' +
-    '<p class="styx-block-body">This LLM has been blocked by your organisation\'s security policy.</p>';
+  card.className = 'hellm-card';
+  const logoUrl = chrome.runtime.getURL('hellm-logo.png');
+  card.innerHTML = '<img class="hellm-logo" src="' + logoUrl + '" alt="heLLM" />' +
+    '<span class="hellm-block-icon">\uD83D\uDEAB</span>' +
+    '<h1 class="hellm-block-title">Access Blocked</h1>' +
+    '<p class="hellm-block-body">This LLM has been blocked by your organisation\'s security policy.</p>';
 
   if (redirectUrl) {
     const msg = document.createElement('p');
-    msg.className = 'styx-block-redirect';
+    msg.className = 'hellm-block-redirect';
     const cd = document.createElement('span');
-    cd.className = 'styx-block-countdown';
+    cd.className = 'hellm-block-countdown';
     cd.textContent = '3';
     msg.append('Redirecting to approved LLM in ', cd, 's\u2026');
     card.appendChild(msg);
   } else {
     const contact = document.createElement('p');
-    contact.className = 'styx-block-contact';
+    contact.className = 'hellm-block-contact';
     contact.textContent = 'Contact your administrator for access.';
     card.appendChild(contact);
   }
@@ -497,7 +497,7 @@ function showBlockOverlay(llmName, redirectUrl) {
     (document.body || document.documentElement).appendChild(overlay);
     if (redirectUrl) {
       let count = 3;
-      const cdEl = card.querySelector('.styx-block-countdown');
+      const cdEl = card.querySelector('.hellm-block-countdown');
       const iv = setInterval(() => {
         count--;
         if (cdEl) cdEl.textContent = count;
@@ -517,7 +517,7 @@ function showBlockOverlay(llmName, redirectUrl) {
 function removeWarnBanner() {
   warnBannerEl?.remove();
   warnBannerEl = null;
-  document.getElementById('styx-overlay')?.remove();
+  document.getElementById('hellm-overlay')?.remove();
 }
 
 const FRIENDLY_KEYWORD_MAP = {
@@ -553,7 +553,7 @@ function showBlockedBanner(rules) {
   const div = document.createElement('div');
   div.id = 'hellm-warn';
   div.innerHTML = `
-    <strong>STYX — Message Blocked</strong>
+    <strong>heLLM — Message Blocked</strong>
     Prohibited content detected: <em>${names}</em>
     <div class="hellm-btn-row"><button id="hellm-cancel">Dismiss</button></div>
   `;
@@ -566,28 +566,28 @@ function showWarnBanner(rules, onProceed) {
   removeWarnBanner();
 
   const overlay = document.createElement('div');
-  overlay.id = 'styx-overlay';
+  overlay.id = 'hellm-overlay';
   document.body.appendChild(overlay);
 
   const modal = document.createElement('div');
-  modal.id = 'styx-warn-modal';
-  const keywordHtml = rules.map(r => `<span class="styx-warn-keyword">"${escapeHtml(getFriendlyName(r))}"</span>`).join(', ');
+  modal.id = 'hellm-warn-modal';
+  const keywordHtml = rules.map(r => `<span class="hellm-warn-keyword">"${escapeHtml(getFriendlyName(r))}"</span>`).join(', ');
   modal.innerHTML = `
-    <div class="styx-warn-header">
-      <span class="styx-warn-icon">⚠</span>
-      <p class="styx-warn-title">Sensitive Content Detected</p>
+    <div class="hellm-warn-header">
+      <span class="hellm-warn-icon">⚠</span>
+      <p class="hellm-warn-title">Sensitive Content Detected</p>
     </div>
-    <div class="styx-warn-body">Keyword detected: ${keywordHtml}</div>
-    <div class="styx-warn-buttons">
-      <button class="styx-btn-proceed">Proceed anyway</button>
-      <button class="styx-btn-cancel">Cancel</button>
+    <div class="hellm-warn-body">Keyword detected: ${keywordHtml}</div>
+    <div class="hellm-warn-buttons">
+      <button class="hellm-btn-proceed">Proceed anyway</button>
+      <button class="hellm-btn-cancel">Cancel</button>
     </div>
   `;
   document.body.appendChild(modal);
   warnBannerEl = modal;
 
-  modal.querySelector('.styx-btn-proceed').addEventListener('click', () => { removeWarnBanner(); onProceed(); });
-  modal.querySelector('.styx-btn-cancel').addEventListener('click', removeWarnBanner);
+  modal.querySelector('.hellm-btn-proceed').addEventListener('click', () => { removeWarnBanner(); onProceed(); });
+  modal.querySelector('.hellm-btn-cancel').addEventListener('click', removeWarnBanner);
   overlay.addEventListener('click', removeWarnBanner);
 }
 
@@ -602,12 +602,12 @@ function matchesPattern(text, rule) {
     if (isRegexPattern(kw)) {
       const pattern = kw.replace(/\\\\/g, '\\');
       const regex = new RegExp(pattern, 'gi');
-      console.log('[STYX] testing regex:', pattern);
+      console.log('[heLLM] testing regex:', pattern);
       return regex.test(text);
     }
     return text.toLowerCase().includes(kw.toLowerCase());
   } catch (e) {
-    console.error('[STYX] pattern error:', e, rule.keyword);
+    console.error('[heLLM] pattern error:', e, rule.keyword);
     return false;
   }
 }
@@ -649,7 +649,7 @@ function getInputElement() {
 function setInputText(el, text) {
   if (!el) return false;
   try {
-    console.log('[STYX] before redact:', el.innerText);
+    console.log('[heLLM] before redact:', el.innerText);
     if (el.isContentEditable) {
       el.focus();
 
@@ -663,8 +663,8 @@ function setInputText(el, text) {
 
       const current = (el.innerText || el.textContent || '').trim();
       if (current === text.trim()) {
-        console.log('[STYX] setInputText success via execCommand');
-        console.log('[STYX] after redact:', el.innerText);
+        console.log('[heLLM] setInputText success via execCommand');
+        console.log('[heLLM] after redact:', el.innerText);
         return true;
       }
 
@@ -673,7 +673,7 @@ function setInputText(el, text) {
       inner.textContent = text;
       el.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, data: text }));
       el.dispatchEvent(new Event('change', { bubbles: true }));
-      console.log('[STYX] setInputText via textContent');
+      console.log('[heLLM] setInputText via textContent');
 
       // Approach 3: walk all text nodes and replace directly
       if ((el.innerText || el.textContent || '').trim() !== text.trim()) {
@@ -688,19 +688,19 @@ function setInputText(el, text) {
           el.textContent = text;
         }
         el.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, data: text }));
-        console.log('[STYX] setInputText via text node walk');
+        console.log('[heLLM] setInputText via text node walk');
       }
 
-      console.log('[STYX] after redact:', el.innerText);
+      console.log('[heLLM] after redact:', el.innerText);
       return true;
     } else {
       el.value = text;
       el.dispatchEvent(new Event('input', { bubbles: true }));
-      console.log('[STYX] after redact:', el.value);
+      console.log('[heLLM] after redact:', el.value);
       return true;
     }
   } catch (e) {
-    console.error('[STYX] setInputText failed:', e);
+    console.error('[heLLM] setInputText failed:', e);
     return false;
   }
 }
@@ -710,16 +710,16 @@ let redactNoticeTimer = null;
 function showRedactNotice(rules) {
   const names = rules?.length ? rules.map(r => getFriendlyName(r)).join(', ') : '';
   const label = names ? `\uD83D\uDEE1 Redacted: ${names} \u2014 message sent safely` : '\uD83D\uDEE1 Sensitive data redacted \u2014 message sent safely';
-  let el = document.getElementById('styx-redact-notice');
+  let el = document.getElementById('hellm-redact-notice');
   if (!el) {
     el = document.createElement('div');
-    el.id = 'styx-redact-notice';
+    el.id = 'hellm-redact-notice';
     document.body.appendChild(el);
   }
   el.textContent = label;
   clearTimeout(redactNoticeTimer);
   redactNoticeTimer = setTimeout(() => {
-    document.getElementById('styx-redact-notice')?.remove();
+    document.getElementById('hellm-redact-notice')?.remove();
     redactNoticeTimer = null;
   }, 3000);
 }
@@ -740,7 +740,7 @@ function scanText(text) {
   // Group matching rules by keyword so duplicates resolve to highest priority.
   const byKeyword = new Map();
   for (const rule of policy.rules) {
-    console.log('[STYX] checking rule:', rule.keyword, 'against:', text.slice(0, 50));
+    console.log('[heLLM] checking rule:', rule.keyword, 'against:', text.slice(0, 50));
     if (!matchesPattern(text, rule)) continue;
     const key = rule.keyword?.toLowerCase() ?? rule.id;
     if (!byKeyword.has(key)) byKeyword.set(key, []);
@@ -760,11 +760,11 @@ function scanText(text) {
 
 function reportViolations(rules, text, action, originalText, redactedText) {
   if (!isExtensionValid()) {
-    console.warn('[STYX] Cannot report — context invalid');
+    console.warn('[heLLM] Cannot report — context invalid');
     showRefreshBanner();
     return;
   }
-  chrome.storage.local.get(['styx_user_email', 'styx_user_name'], ({ styx_user_email, styx_user_name }) => {
+  chrome.storage.local.get(['hellm_user_email', 'hellm_user_name'], ({ hellm_user_email, hellm_user_name }) => {
     for (const rule of rules) {
       try {
         chrome.runtime.sendMessage({
@@ -778,20 +778,20 @@ function reportViolations(rules, text, action, originalText, redactedText) {
             original_snippet: originalText?.slice(0, 500),
             redacted_snippet: redactedText?.slice(0, 500),
             timestamp: new Date().toISOString(),
-            user_email: styx_user_email || null,
-            user_name:  styx_user_name  || null,
+            user_email: hellm_user_email || null,
+            user_name:  hellm_user_name  || null,
           }
         }, () => {
           if (chrome.runtime.lastError) {
             const msg = chrome.runtime.lastError.message || '';
-            console.warn('[STYX] sendMessage error:', msg);
+            console.warn('[heLLM] sendMessage error:', msg);
             if (msg.includes('Extension context invalidated') || msg.includes('context invalid')) {
               showRefreshBanner();
             }
           }
         });
       } catch (e) {
-        console.warn('[STYX] reportViolations error:', e);
+        console.warn('[heLLM] reportViolations error:', e);
       }
     }
   });
@@ -815,29 +815,29 @@ function handleSubmitAttempt(proceed) {
 
   if (silent.length) reportViolations(silent, text, 'silent_log');
 
-  console.log(`[STYX content] Checking text: "${text.slice(0, 80)}…"`);
+  console.log(`[heLLM content] Checking text: "${text.slice(0, 80)}…"`);
 
   if (hard.length) {
-    console.log(`[STYX content] Hard block triggered. Keywords: ${hard.map(r => r.keyword).join(', ')}`);
+    console.log(`[heLLM content] Hard block triggered. Keywords: ${hard.map(r => r.keyword).join(', ')}`);
     reportViolations(hard, text, 'hard_block');
     showBlockedBanner(hard);
     return;
   }
 
   if (warn.length) {
-    console.log(`[STYX content] Warn triggered. Keywords: ${warn.map(r => r.keyword).join(', ')}`);
+    console.log(`[heLLM content] Warn triggered. Keywords: ${warn.map(r => r.keyword).join(', ')}`);
     reportViolations(warn, text, 'warn');
     showWarnBanner(warn, () => proceed?.());
     return;
   }
 
   if (redact.length) {
-    console.log(`[STYX content] Redact triggered. Rules: ${redact.map(r => r.keyword).join(', ')}`);
+    console.log(`[heLLM content] Redact triggered. Rules: ${redact.map(r => r.keyword).join(', ')}`);
     const redactedText = redactMatches(text, redact);
     const el = getInputElement();
 
     if (el) {
-      console.log('[STYX] before redact:', el.innerText || el.textContent);
+      console.log('[heLLM] before redact:', el.innerText || el.textContent);
 
       // Clear the input completely then re-type the redacted text
       el.focus();
@@ -860,7 +860,7 @@ function handleSubmitAttempt(proceed) {
           el.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, data: redactedText }));
         }
 
-        console.log('[STYX] after redact:', el.innerText || el.textContent);
+        console.log('[heLLM] after redact:', el.innerText || el.textContent);
         showRedactNotice(redact);
         reportViolations(redact, redactedText, 'redact', text, redactedText);
 
@@ -869,7 +869,7 @@ function handleSubmitAttempt(proceed) {
           const sendSel = config?.submitSelectors?.join(',');
           const sendBtn = sendSel ? document.querySelector(sendSel) : null;
           if (sendBtn) {
-            console.log('[STYX] clicking send button after redaction');
+            console.log('[heLLM] clicking send button after redaction');
             sendBtn.click();
           } else {
             proceed?.();
@@ -885,10 +885,10 @@ function handleSubmitAttempt(proceed) {
   }
 
   if (silent.length) {
-    console.log(`[STYX content] Silent log triggered. Keywords: ${silent.map(r => r.keyword).join(', ')}`);
+    console.log(`[heLLM content] Silent log triggered. Keywords: ${silent.map(r => r.keyword).join(', ')}`);
   }
 
-  console.log('[STYX content] No blocking rules matched — proceeding.');
+  console.log('[heLLM content] No blocking rules matched — proceeding.');
   proceed?.();
 }
 
@@ -943,9 +943,9 @@ function startObserver() {
       setTimeout(hideUploadItems, 300);
     });
     observer.observe(document.body, { childList: true, subtree: true });
-    console.log('[STYX] Observer started');
+    console.log('[heLLM] Observer started');
   } catch (e) {
-    console.warn('[STYX] Observer error:', e);
+    console.warn('[heLLM] Observer error:', e);
   }
   if (enabled) {
     hideUploadTriggers();
@@ -976,7 +976,7 @@ function hideUploadTriggers() {
   TRIGGER_SELECTORS.forEach(sel => {
     document.querySelectorAll(sel).forEach(el => {
       el.setAttribute('style', 'display:none !important;');
-      console.log('[STYX] Hidden trigger:', sel);
+      console.log('[heLLM] Hidden trigger:', sel);
     });
   });
 }
@@ -1007,7 +1007,7 @@ function startMenuWatcher() {
     }
   });
   menuWatcher.observe(document.body, { childList: true, subtree: true });
-  console.log('[STYX] Menu watcher started');
+  console.log('[heLLM] Menu watcher started');
 }
 
 function stopMenuWatcher() {
@@ -1019,7 +1019,7 @@ function stopMenuWatcher() {
 function applyEnabled(val) {
   enabled = val;
   if (val) {
-    console.log('[STYX] loaded on:', window.location.hostname);
+    console.log('[heLLM] loaded on:', window.location.hostname);
     injectStyle();
     startObserver();
     startMenuWatcher();
@@ -1040,14 +1040,14 @@ function scheduleRetryAttach() {
   const interval = setInterval(() => {
     const el = getInputElement();
     if (el) {
-      console.log('[STYX] input element found:', el.tagName, el.className.slice(0, 60));
+      console.log('[heLLM] input element found:', el.tagName, el.className.slice(0, 60));
       // Re-ensure observer is running (body may not have existed on first call)
       if (!observer) startObserver();
       clearInterval(interval);
       return;
     }
     if (++retries >= 20) {
-      console.warn('[STYX] input element not found after 10s — giving up');
+      console.warn('[heLLM] input element not found after 10s — giving up');
       clearInterval(interval);
     }
   }, 500);
@@ -1060,13 +1060,13 @@ function scheduleRetryAttach() {
 chrome.runtime.sendMessage({ type: 'GET_LLM_STATUS', url: location.href }, (resp) => {
   if (!resp?.ok || !resp.llm) return;
   const { status, name, action_on_block, redirect_to } = resp.llm;
-  console.log(`[STYX content] LLM status: ${name} → ${status}`);
+  console.log(`[heLLM content] LLM status: ${name} → ${status}`);
   if (status !== 'blocked') return;
   if (action_on_block === 'redirect' && redirect_to) {
-    console.log(`[STYX content] Redirecting to: ${redirect_to}`);
+    console.log(`[heLLM content] Redirecting to: ${redirect_to}`);
     location.href = redirect_to;
   } else {
-    console.log(`[STYX content] Showing block overlay for: ${name}`);
+    console.log(`[heLLM content] Showing block overlay for: ${name}`);
     showBlockOverlay(name, null);
   }
 });
@@ -1085,123 +1085,123 @@ chrome.runtime.onMessage.addListener((msg) => {
 
 // ── Right-click scan results modal ───────────────────────────────────────────
 function showScanResultsModal(payload) {
-  document.getElementById('styx-scan-modal')?.remove();
-  document.getElementById('styx-scan-backdrop')?.remove();
-  document.getElementById('styx-scan-style')?.remove();
+  document.getElementById('hellm-scan-modal')?.remove();
+  document.getElementById('hellm-scan-backdrop')?.remove();
+  document.getElementById('hellm-scan-style')?.remove();
 
   const { matches } = payload;
-  const logoUrl = chrome.runtime.getURL('styx-logo.png');
+  const logoUrl = chrome.runtime.getURL('hellm-logo.png');
 
   // Scoped styles
   const style = document.createElement('style');
-  style.id = 'styx-scan-style';
+  style.id = 'hellm-scan-style';
   style.textContent = `
-    #styx-scan-backdrop {
+    #hellm-scan-backdrop {
       position:fixed;top:0;left:0;right:0;bottom:0;
       background:rgba(0,0,0,0.6);z-index:2147483646;
-      animation:styx-fade-in .15s ease;
+      animation:hellm-fade-in .15s ease;
     }
-    #styx-scan-modal {
+    #hellm-scan-modal {
       position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);
       background:#0f1117;border:1px solid rgba(255,255,255,0.08);border-radius:14px;
       box-shadow:0 25px 80px rgba(0,0,0,0.5);z-index:2147483647;
       max-width:440px;width:90%;overflow:hidden;
       font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
-      animation:styx-slide-up .2s ease;
+      animation:hellm-slide-up .2s ease;
     }
-    #styx-scan-modal .styx-scan-header {
+    #hellm-scan-modal .hellm-scan-header {
       padding:16px 20px;display:flex;align-items:center;gap:10px;
       border-bottom:1px solid rgba(255,255,255,0.06);
     }
-    #styx-scan-modal .styx-scan-logo {
+    #hellm-scan-modal .hellm-scan-logo {
       height:20px;width:auto;filter:brightness(0) invert(1);flex-shrink:0;
     }
-    #styx-scan-modal .styx-scan-brand {
+    #hellm-scan-modal .hellm-scan-brand {
       font-size:11px;font-weight:600;color:#9ca3af;letter-spacing:1.2px;
       text-transform:uppercase;
     }
-    #styx-scan-modal .styx-scan-body { padding:20px; }
-    #styx-scan-modal .styx-scan-status {
+    #hellm-scan-modal .hellm-scan-body { padding:20px; }
+    #hellm-scan-modal .hellm-scan-status {
       display:flex;align-items:center;gap:12px;margin-bottom:14px;
     }
-    #styx-scan-modal .styx-scan-dot {
+    #hellm-scan-modal .hellm-scan-dot {
       width:10px;height:10px;border-radius:50%;flex-shrink:0;
     }
-    #styx-scan-modal .styx-scan-dot.green { background:#16a34a;box-shadow:0 0 8px rgba(22,163,74,0.5); }
-    #styx-scan-modal .styx-scan-dot.red   { background:#ef4444;box-shadow:0 0 8px rgba(239,68,68,0.5); }
-    #styx-scan-modal .styx-scan-title {
+    #hellm-scan-modal .hellm-scan-dot.green { background:#16a34a;box-shadow:0 0 8px rgba(22,163,74,0.5); }
+    #hellm-scan-modal .hellm-scan-dot.red   { background:#ef4444;box-shadow:0 0 8px rgba(239,68,68,0.5); }
+    #hellm-scan-modal .hellm-scan-title {
       font-size:16px;font-weight:700;margin:0;
     }
-    #styx-scan-modal .styx-scan-title.green { color:#16a34a; }
-    #styx-scan-modal .styx-scan-title.red   { color:#ef4444; }
-    #styx-scan-modal .styx-scan-desc {
+    #hellm-scan-modal .hellm-scan-title.green { color:#16a34a; }
+    #hellm-scan-modal .hellm-scan-title.red   { color:#ef4444; }
+    #hellm-scan-modal .hellm-scan-desc {
       font-size:13px;color:#6b7280;line-height:1.5;margin-bottom:16px;
     }
-    #styx-scan-modal .styx-scan-match {
+    #hellm-scan-modal .hellm-scan-match {
       background:rgba(239,68,68,0.08);border-left:3px solid #ef4444;
       padding:10px 12px;border-radius:0 6px 6px 0;margin-bottom:6px;
     }
-    #styx-scan-modal .styx-scan-match-kw {
+    #hellm-scan-modal .hellm-scan-match-kw {
       font-size:13px;font-weight:600;color:#f9fafb;
     }
-    #styx-scan-modal .styx-scan-match-meta {
+    #hellm-scan-modal .hellm-scan-match-meta {
       font-size:11px;color:#6b7280;margin-top:3px;
     }
-    #styx-scan-modal .styx-scan-action-badge {
+    #hellm-scan-modal .hellm-scan-action-badge {
       display:inline-block;padding:1px 6px;border-radius:4px;font-size:10px;
       font-weight:600;text-transform:uppercase;letter-spacing:0.5px;
     }
-    #styx-scan-modal .styx-scan-action-badge.hard_block { background:rgba(239,68,68,0.15);color:#ef4444; }
-    #styx-scan-modal .styx-scan-action-badge.warn       { background:rgba(217,119,6,0.15);color:#d97706; }
-    #styx-scan-modal .styx-scan-action-badge.redact     { background:rgba(13,148,136,0.15);color:#0d9488; }
-    #styx-scan-modal .styx-scan-action-badge.silent_log { background:rgba(107,114,128,0.15);color:#6b7280; }
-    #styx-scan-modal .styx-scan-footer {
+    #hellm-scan-modal .hellm-scan-action-badge.hard_block { background:rgba(239,68,68,0.15);color:#ef4444; }
+    #hellm-scan-modal .hellm-scan-action-badge.warn       { background:rgba(217,119,6,0.15);color:#d97706; }
+    #hellm-scan-modal .hellm-scan-action-badge.redact     { background:rgba(13,148,136,0.15);color:#0d9488; }
+    #hellm-scan-modal .hellm-scan-action-badge.silent_log { background:rgba(107,114,128,0.15);color:#6b7280; }
+    #hellm-scan-modal .hellm-scan-footer {
       padding:12px 20px;border-top:1px solid rgba(255,255,255,0.06);
       display:flex;justify-content:flex-end;
     }
-    #styx-scan-modal .styx-scan-btn {
+    #hellm-scan-modal .hellm-scan-btn {
       padding:8px 20px;border-radius:8px;border:none;font-size:13px;
       font-weight:600;cursor:pointer;transition:opacity .15s;
       font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
     }
-    #styx-scan-modal .styx-scan-btn:hover { opacity:0.85; }
-    #styx-scan-modal .styx-scan-btn.green { background:#16a34a;color:#fff; }
-    #styx-scan-modal .styx-scan-btn.muted {
+    #hellm-scan-modal .hellm-scan-btn:hover { opacity:0.85; }
+    #hellm-scan-modal .hellm-scan-btn.green { background:#16a34a;color:#fff; }
+    #hellm-scan-modal .hellm-scan-btn.muted {
       background:transparent;border:1px solid rgba(255,255,255,0.1);color:#9ca3af;
     }
-    #styx-scan-modal .styx-scan-list {
+    #hellm-scan-modal .hellm-scan-list {
       max-height:200px;overflow-y:auto;margin-bottom:4px;
     }
-    #styx-scan-modal .styx-scan-list::-webkit-scrollbar { width:4px; }
-    #styx-scan-modal .styx-scan-list::-webkit-scrollbar-thumb { background:#374151;border-radius:2px; }
-    @keyframes styx-fade-in { from{opacity:0} to{opacity:1} }
-    @keyframes styx-slide-up { from{opacity:0;transform:translate(-50%,-48%)} to{opacity:1;transform:translate(-50%,-50%)} }
+    #hellm-scan-modal .hellm-scan-list::-webkit-scrollbar { width:4px; }
+    #hellm-scan-modal .hellm-scan-list::-webkit-scrollbar-thumb { background:#374151;border-radius:2px; }
+    @keyframes hellm-fade-in { from{opacity:0} to{opacity:1} }
+    @keyframes hellm-slide-up { from{opacity:0;transform:translate(-50%,-48%)} to{opacity:1;transform:translate(-50%,-50%)} }
   `;
   (document.head || document.documentElement).appendChild(style);
 
   const backdrop = document.createElement('div');
-  backdrop.id = 'styx-scan-backdrop';
+  backdrop.id = 'hellm-scan-backdrop';
 
   const modal = document.createElement('div');
-  modal.id = 'styx-scan-modal';
+  modal.id = 'hellm-scan-modal';
 
   // Header
   var headerHtml =
-    '<div class="styx-scan-header">' +
-      '<img class="styx-scan-logo" src="' + logoUrl + '" alt="STYX" onerror="this.style.display=\'none\'" />' +
-      '<span class="styx-scan-brand">Scan Results</span>' +
+    '<div class="hellm-scan-header">' +
+      '<img class="hellm-scan-logo" src="' + logoUrl + '" alt="heLLM" onerror="this.style.display=\'none\'" />' +
+      '<span class="hellm-scan-brand">Scan Results</span>' +
     '</div>';
 
   // Body
   var bodyHtml = '';
   if (matches.length === 0) {
     bodyHtml =
-      '<div class="styx-scan-body">' +
-        '<div class="styx-scan-status">' +
-          '<div class="styx-scan-dot green"></div>' +
-          '<h3 class="styx-scan-title green">All Clear</h3>' +
+      '<div class="hellm-scan-body">' +
+        '<div class="hellm-scan-status">' +
+          '<div class="hellm-scan-dot green"></div>' +
+          '<h3 class="hellm-scan-title green">All Clear</h3>' +
         '</div>' +
-        '<p class="styx-scan-desc">' +
+        '<p class="hellm-scan-desc">' +
           'No matches found with your active security rules. This text is safe to share with AI tools.' +
         '</p>' +
       '</div>';
@@ -1214,34 +1214,34 @@ function showScanResultsModal(payload) {
                         m.rule.action === 'warn' ? 'Warn' :
                         m.rule.action === 'redact' ? 'Redact' : 'Log';
       listHtml +=
-        '<div class="styx-scan-match">' +
-          '<div class="styx-scan-match-kw">' + escapeHtml(m.rule.label || m.rule.keyword) + '</div>' +
-          '<div class="styx-scan-match-meta">' +
+        '<div class="hellm-scan-match">' +
+          '<div class="hellm-scan-match-kw">' + escapeHtml(m.rule.label || m.rule.keyword) + '</div>' +
+          '<div class="hellm-scan-match-meta">' +
             m.count + ' match' + (m.count > 1 ? 'es' : '') +
             ' &nbsp;\u00B7&nbsp; ' +
-            '<span class="styx-scan-action-badge ' + actionClass + '">' + actionLabel + '</span>' +
+            '<span class="hellm-scan-action-badge ' + actionClass + '">' + actionLabel + '</span>' +
           '</div>' +
         '</div>';
     }
     bodyHtml =
-      '<div class="styx-scan-body">' +
-        '<div class="styx-scan-status">' +
-          '<div class="styx-scan-dot red"></div>' +
-          '<h3 class="styx-scan-title red">' +
+      '<div class="hellm-scan-body">' +
+        '<div class="hellm-scan-status">' +
+          '<div class="hellm-scan-dot red"></div>' +
+          '<h3 class="hellm-scan-title red">' +
             matches.length + ' Issue' + (matches.length > 1 ? 's' : '') + ' Found' +
           '</h3>' +
         '</div>' +
-        '<p class="styx-scan-desc">' +
+        '<p class="hellm-scan-desc">' +
           'This text would trigger the following rules if pasted into a supported AI tool:' +
         '</p>' +
-        '<div class="styx-scan-list">' + listHtml + '</div>' +
+        '<div class="hellm-scan-list">' + listHtml + '</div>' +
       '</div>';
   }
 
   // Footer
   var footerHtml =
-    '<div class="styx-scan-footer">' +
-      '<button class="styx-scan-btn ' + (matches.length === 0 ? 'green' : 'muted') + '" id="styx-scan-close">Close</button>' +
+    '<div class="hellm-scan-footer">' +
+      '<button class="hellm-scan-btn ' + (matches.length === 0 ? 'green' : 'muted') + '" id="hellm-scan-close">Close</button>' +
     '</div>';
 
   modal.innerHTML = headerHtml + bodyHtml + footerHtml;
@@ -1250,7 +1250,7 @@ function showScanResultsModal(payload) {
   document.body.appendChild(modal);
 
   function closeModal() { modal.remove(); backdrop.remove(); style.remove(); }
-  document.getElementById('styx-scan-close').addEventListener('click', closeModal);
+  document.getElementById('hellm-scan-close').addEventListener('click', closeModal);
   backdrop.addEventListener('click', closeModal);
   document.addEventListener('keydown', function escHandler(e) {
     if (e.key === 'Escape') { closeModal(); document.removeEventListener('keydown', escHandler); }

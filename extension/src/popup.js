@@ -108,7 +108,7 @@ function setupLogin() {
       var data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Login failed');
 
-      await chrome.storage.local.set({ hellm_token: data.token, styx_user_email: email });
+      await chrome.storage.local.set({ hellm_token: data.token, hellm_user_email: email });
       chrome.runtime.sendMessage({ type: 'REFETCH_POLICY' });
 
       var user = await validateToken(data.token);
@@ -198,7 +198,7 @@ function setupPasswordChange() {
 
 function setupSignOut() {
   document.getElementById('signout-btn').addEventListener('click', async function () {
-    await chrome.storage.local.remove([TOKEN_KEY, 'styx_user_email', 'styx_user_name', 'styx_user_org']);
+    await chrome.storage.local.remove([TOKEN_KEY, 'hellm_user_email', 'hellm_user_name', 'hellm_user_org']);
     showView('login');
     document.getElementById('login-email').value = '';
     document.getElementById('login-password').value = '';
@@ -220,13 +220,13 @@ async function initMain(user) {
     document.getElementById('user-avatar').textContent       = (user.name || user.email || '?')[0].toUpperCase();
     document.getElementById('user-name').textContent         = user.name || user.email;
     document.getElementById('user-email-display').textContent = user.email;
-    await chrome.storage.local.set({ styx_user_email: user.email, styx_user_name: user.name || null });
+    await chrome.storage.local.set({ hellm_user_email: user.email, hellm_user_name: user.name || null });
 
     // Org name
     var orgEl = document.getElementById('user-org');
     if (user.org_name) {
       orgEl.textContent = user.org_name;
-      await chrome.storage.local.set({ styx_user_org: user.org_name });
+      await chrome.storage.local.set({ hellm_user_org: user.org_name });
     } else {
       orgEl.style.display = 'none';
     }
@@ -308,9 +308,9 @@ async function initMain(user) {
 
   // Fetch policy → rule count
   try {
-    var stored = await chrome.storage.local.get('styx_user_email');
-    var policyUrl = stored.styx_user_email
-      ? API_BASE + '/policy?email=' + encodeURIComponent(stored.styx_user_email)
+    var stored = await chrome.storage.local.get('hellm_user_email');
+    var policyUrl = stored.hellm_user_email
+      ? API_BASE + '/policy?email=' + encodeURIComponent(stored.hellm_user_email)
       : API_BASE + '/policy';
     var res2 = await fetch(policyUrl, { headers: authHeaders });
     if (res2.ok) {
@@ -369,9 +369,9 @@ async function initMain(user) {
 
   // Pre-fill email — check storage first (background.js may have auto-detected),
   // then fall back to chrome.identity directly
-  var stored = await chrome.storage.local.get(['styx_user_email', 'styx_email_source']);
-  var email  = stored.styx_user_email || null;
-  var source = stored.styx_email_source || null;
+  var stored = await chrome.storage.local.get(['hellm_user_email', 'hellm_email_source']);
+  var email  = stored.hellm_user_email || null;
+  var source = stored.hellm_email_source || null;
 
   if (!email) {
     try {
@@ -380,9 +380,9 @@ async function initMain(user) {
         email  = info.email;
         source = 'auto';
         await chrome.storage.local.set({
-          styx_user_email:   email,
-          styx_user_id:      info.id,
-          styx_email_source: 'auto',
+          hellm_user_email:   email,
+          hellm_user_id:      info.id,
+          hellm_email_source: 'auto',
         });
       }
     } catch (_) {}

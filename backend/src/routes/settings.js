@@ -6,7 +6,7 @@ const { requireAuth, requireRole } = require('../middleware/auth');
 const router = express.Router();
 
 function genApiKey() {
-  return 'styx_ak_' + crypto.randomBytes(24).toString('hex');
+  return 'hellm_ak_' + crypto.randomBytes(24).toString('hex');
 }
 
 const DEFAULTS = {

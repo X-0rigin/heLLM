@@ -17,7 +17,7 @@ async function sendInviteEmail({ email, name, tempPassword, orgName }) {
     <html>
     <head>
       <meta charset="UTF-8">
-      <title>Welcome to STYX</title>
+      <title>Welcome to heLLM</title>
     </head>
     <body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
                  background:#f8fafc;margin:0;padding:40px 20px;">
@@ -41,7 +41,7 @@ async function sendInviteEmail({ email, name, tempPassword, orgName }) {
 
         <p style="color:#374151;line-height:1.6;margin-bottom:24px;">
           ${orgName ? '<strong>' + orgName + '</strong>' : 'Your organisation'}
-          has added you to STYX &mdash; an enterprise security tool that
+          has added you to heLLM &mdash; an enterprise security tool that
           protects you when using AI tools like ChatGPT, Claude and Gemini.
         </p>
 
@@ -65,11 +65,11 @@ async function sendInviteEmail({ email, name, tempPassword, orgName }) {
         <ol style="color:#374151;line-height:1.8;padding-left:20px;
                    margin-bottom:24px;">
           <li>
-            Install STYX Guard from the
+            Install heLLM Guard from the
             <a href="https://chrome.google.com/webstore"
                style="color:#16a34a;">Chrome Web Store</a>
           </li>
-          <li>Click the STYX Guard icon in your toolbar</li>
+          <li>Click the heLLM Guard icon in your toolbar</li>
           <li>Log in with the credentials above</li>
         </ol>
 
@@ -78,7 +78,7 @@ async function sendInviteEmail({ email, name, tempPassword, orgName }) {
              style="display:inline-block;background:#16a34a;
                     color:white;padding:14px 32px;border-radius:8px;
                     text-decoration:none;font-weight:600;">
-            Install STYX Guard &rarr;
+            Install heLLM Guard &rarr;
           </a>
         </div>
 
@@ -110,7 +110,7 @@ async function sendInviteEmail({ email, name, tempPassword, orgName }) {
   return requireResend().emails.send({
     from: FROM,
     to: email,
-    subject: `Welcome to STYX${orgName ? ' — ' + orgName : ''}`,
+    subject: `Welcome to heLLM${orgName ? ' — ' + orgName : ''}`,
     html,
   });
 }
@@ -140,7 +140,7 @@ async function sendPasswordResetEmail({ email, name, resetToken }) {
 
         <p style="color:#374151;line-height:1.6;margin-bottom:24px;">
           Hi${firstName ? ' ' + firstName : ''},<br><br>
-          We received a request to reset your STYX password.
+          We received a request to reset your heLLM password.
           Click the button below to set a new password.
           This link will expire in 1 hour.
         </p>
@@ -172,7 +172,7 @@ async function sendPasswordResetEmail({ email, name, resetToken }) {
   return requireResend().emails.send({
     from: FROM,
     to: email,
-    subject: 'Reset your STYX password',
+    subject: 'Reset your heLLM password',
     html,
   });
 }
@@ -185,7 +185,7 @@ async function sendWelcomeEmail({ email, name, company }) {
     <html>
     <head>
       <meta charset="UTF-8">
-      <title>Welcome to STYX</title>
+      <title>Welcome to heLLM</title>
     </head>
     <body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
                  background:#f8fafc;margin:0;padding:40px 20px;">
@@ -208,7 +208,7 @@ async function sendWelcomeEmail({ email, name, company }) {
         </h1>
 
         <p style="color:#374151;line-height:1.6;margin-bottom:24px;">
-          Your STYX account for <strong>${company}</strong> is ready.
+          Your heLLM account for <strong>${company}</strong> is ready.
         </p>
 
         <h3 style="font-size:16px;color:#0a0d12;margin-bottom:12px;">
@@ -219,11 +219,11 @@ async function sendWelcomeEmail({ email, name, company }) {
                    margin-bottom:24px;">
           <li>
             <strong>Set up your security rules</strong> in the
-            STYX Console at <a href="https://app.hellm.io"
+            heLLM Console at <a href="https://app.hellm.io"
             style="color:#16a34a;">app.hellm.io</a>
           </li>
           <li>
-            <strong>Install STYX Guard</strong> from the
+            <strong>Install heLLM Guard</strong> from the
             <a href="https://chromewebstore.google.com/detail/styx-guard-%E2%80%94-enterprise-a/bbgkljcnehfmdfihfpahfinmpennkilc"
             style="color:#16a34a;">Chrome Web Store</a>
           </li>
@@ -238,7 +238,7 @@ async function sendWelcomeEmail({ email, name, company }) {
              style="display:inline-block;background:#16a34a;
                     color:white;padding:14px 32px;border-radius:8px;
                     text-decoration:none;font-weight:600;">
-            Open STYX Console &rarr;
+            Open heLLM Console &rarr;
           </a>
         </div>
 
@@ -280,7 +280,7 @@ async function sendWelcomeEmail({ email, name, company }) {
   return requireResend().emails.send({
     from: FROM,
     to: email,
-    subject: 'Welcome to STYX',
+    subject: 'Welcome to heLLM',
     html,
   });
 }

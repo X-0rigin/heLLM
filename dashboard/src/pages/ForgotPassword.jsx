@@ -42,7 +42,7 @@ export default function ForgotPassword() {
 
       <div className="relative w-full max-w-sm px-4 animate-slide-up">
         <div className="text-center mb-8">
-          <img src="/styx-logo.svg" alt="STYX" className="mx-auto mb-3"
+          <img src="/hellm-logo.svg" alt="heLLM" className="mx-auto mb-3"
             style={{ height: 72, width: 'auto', objectFit: 'contain' }} />
           <p className="text-sm mt-1" style={{ color: 'var(--t3)' }}>Security Console</p>
         </div>
@@ -114,7 +114,7 @@ export default function ForgotPassword() {
         </div>
 
         <p className="text-center text-xs mt-6" style={{ color: 'var(--t5)' }}>
-          STYX v2.0 · Enterprise LLM Governance
+          heLLM v2.0 · Enterprise LLM Governance
         </p>
       </div>
     </div>

@@ -4,7 +4,7 @@ import { Bell, Check, CheckCheck } from 'lucide-react'
 import api from '../lib/api'
 import { SeverityDot, getFriendlyKeyword, relativeTime, llmFromUrl, LLMIcon, TypeBadge } from '../lib/violationUtils'
 
-const STORAGE_KEY = 'styx_notif_read_ids'
+const STORAGE_KEY = 'hellm_notif_read_ids'
 
 function getReadIds() {
   try { return new Set(JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]')) } catch { return new Set() }

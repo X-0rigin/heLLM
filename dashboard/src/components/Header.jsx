@@ -215,8 +215,8 @@ export default function Header() {
   }
   const isDetail = location.pathname.split('/').length > 2
   const title    = isDetail
-    ? (subPages[pathKey] ?? PAGE_TITLES[pathKey] ?? 'STYX')
-    : (PAGE_TITLES[location.pathname] ?? 'STYX')
+    ? (subPages[pathKey] ?? PAGE_TITLES[pathKey] ?? 'heLLM')
+    : (PAGE_TITLES[location.pathname] ?? 'heLLM')
 
   // ── Search state ────────────────────────────────────────────────────────────
   const [query,   setQuery]   = useState('')

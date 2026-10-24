@@ -13,7 +13,7 @@ function exportSingleCSV(v) {
   const blob = new Blob([[headers.join(','), row].join('\n')], { type: 'text/csv' })
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob)
-  a.download = `styx-violation-${v.id}.csv`
+  a.download = `hellm-violation-${v.id}.csv`
   a.click()
 }
 

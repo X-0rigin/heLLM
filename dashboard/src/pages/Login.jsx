@@ -83,8 +83,8 @@ export default function Login() {
         {/* Logo */}
         <div className="text-center mb-8">
           <img
-            src="/styx-logo.svg"
-            alt="STYX"
+            src="/hellm-logo.svg"
+            alt="heLLM"
             className="mx-auto mb-3"
             style={{ height: 72, width: 'auto', objectFit: 'contain' }}
           />
@@ -118,7 +118,7 @@ export default function Login() {
                 onMouseEnter={e => e.currentTarget.style.background = 'var(--accent-hover)'}
                 onMouseLeave={e => e.currentTarget.style.background = 'var(--accent)'}
               >
-                Install STYX Guard
+                Install heLLM Guard
               </a>
             </div>
 
@@ -208,7 +208,7 @@ export default function Login() {
         )}
 
         <p className="text-center text-xs mt-6" style={{ color: 'var(--t5)' }}>
-          STYX v2.0 · Enterprise LLM Governance
+          heLLM v2.0 · Enterprise LLM Governance
         </p>
       </div>
     </div>

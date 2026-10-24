@@ -1,5 +1,5 @@
 // Service worker — handles API calls on behalf of content scripts to avoid CORS issues.
-console.log('[STYX background] Service worker started.');
+console.log('[heLLM background] Service worker started.');
 
 const API_BASE    = __API_BASE__;
 const CONSOLE_URL = __CONSOLE_URL__;
@@ -7,22 +7,22 @@ const CONSOLE_URL = __CONSOLE_URL__;
 // ── Chrome identity — auto-detect employee email ─────────────────────────────
 
 async function autoSetUserEmail() {
-  const stored = await chrome.storage.local.get('styx_user_email');
-  if (stored.styx_user_email) return stored.styx_user_email;
+  const stored = await chrome.storage.local.get('hellm_user_email');
+  if (stored.hellm_user_email) return stored.hellm_user_email;
 
   try {
     const info = await chrome.identity.getProfileUserInfo({ accountStatus: 'ANY' });
     if (info && info.email) {
       await chrome.storage.local.set({
-        styx_user_email:  info.email,
-        styx_user_id:     info.id,
-        styx_email_source: 'auto',
+        hellm_user_email:  info.email,
+        hellm_user_id:     info.id,
+        hellm_email_source: 'auto',
       });
-      console.log('[STYX background] Auto-detected email:', info.email);
+      console.log('[heLLM background] Auto-detected email:', info.email);
       return info.email;
     }
   } catch (e) {
-    console.warn('[STYX background] identity.getProfileUserInfo failed:', e.message);
+    console.warn('[heLLM background] identity.getProfileUserInfo failed:', e.message);
   }
   return null;
 }
@@ -42,7 +42,7 @@ async function fetchAndStorePolicy() {
     // No token → not authenticated. Do NOT wipe the last-known-good policy;
     // the popup login flow sets a token and the next sync refreshes it.
     if (!headers.Authorization) {
-      console.warn('[STYX background] No auth token — skipping policy sync (keeping last-known-good).');
+      console.warn('[heLLM background] No auth token — skipping policy sync (keeping last-known-good).');
       return;
     }
 
@@ -50,7 +50,7 @@ async function fetchAndStorePolicy() {
     const response = await fetch(`${API_BASE}/policy`, { headers });
 
     if (response.status === 401) {
-      console.warn('[STYX background] Token expired — clearing.');
+      console.warn('[heLLM background] Token expired — clearing.');
       await chrome.storage.local.remove('hellm_token');
       return;
     }
@@ -59,21 +59,21 @@ async function fetchAndStorePolicy() {
     // than overwriting enforcement with an empty/error payload (a security-gating
     // response must never silently degrade to "allow everything").
     if (!response.ok) {
-      console.warn('[STYX background] Policy sync failed:', response.status, '— keeping last-known-good.');
+      console.warn('[heLLM background] Policy sync failed:', response.status, '— keeping last-known-good.');
       return;
     }
 
     const data = await response.json();
 
     await chrome.storage.local.set({
-      styx_rules:     data.rules || [],
-      styx_llms:      data.llms  || [],
-      styx_last_sync: Date.now()
+      hellm_rules:     data.rules || [],
+      hellm_llms:      data.llms  || [],
+      hellm_last_sync: Date.now()
     });
 
-    console.log('[STYX background] Policy synced — rules:', data.rules?.length);
+    console.log('[heLLM background] Policy synced — rules:', data.rules?.length);
   } catch (e) {
-    console.error('[STYX background] Policy fetch error:', e);
+    console.error('[heLLM background] Policy fetch error:', e);
   }
 }
 
@@ -81,7 +81,7 @@ async function fetchAndStorePolicy() {
 async function reportViolation(payload) {
   const [headers, stored] = await Promise.all([
     getAuthHeaders(),
-    chrome.storage.local.get(['styx_user_email', 'styx_user_name']),
+    chrome.storage.local.get(['hellm_user_email', 'hellm_user_name']),
   ]);
 
   const body = {
@@ -93,19 +93,19 @@ async function reportViolation(payload) {
     original_snippet:  payload.original_snippet  || null,
     redacted_snippet:  payload.redacted_snippet  || null,
     timestamp:         payload.timestamp         || null,
-    user_email:        payload.user_email        || stored.styx_user_email || null,
-    user_name:         payload.user_name         || stored.styx_user_name  || null,
+    user_email:        payload.user_email        || stored.hellm_user_email || null,
+    user_name:         payload.user_name         || stored.hellm_user_name  || null,
   };
 
   // /api/violations now requires auth and derives the reporter + org from the token.
   // Without a token the POST would 401 and the audit event would be lost silently,
   // so skip and let the popup prompt re-authentication instead of firing blind.
   if (!headers.Authorization) {
-    console.warn('[STYX background] No auth token — violation not reported (login required).');
+    console.warn('[heLLM background] No auth token — violation not reported (login required).');
     return;
   }
 
-  console.log('[STYX background] Reporting violation:', body.keyword,
+  console.log('[heLLM background] Reporting violation:', body.keyword,
     '| user:', body.user_email || 'anonymous');
 
   try {
@@ -118,13 +118,13 @@ async function reportViolation(payload) {
       body: JSON.stringify(body),
     });
     if (res.status === 401) {
-      console.warn('[STYX background] Violation report unauthorised — clearing stale token.');
+      console.warn('[heLLM background] Violation report unauthorised — clearing stale token.');
       await chrome.storage.local.remove('hellm_token');
     } else if (!res.ok) {
-      console.warn('[STYX background] Violation report failed:', res.status);
+      console.warn('[heLLM background] Violation report failed:', res.status);
     }
   } catch (e) {
-    console.error('[STYX background] Violation report error:', e);
+    console.error('[heLLM background] Violation report error:', e);
   }
 }
 
@@ -149,8 +149,8 @@ async function showViolationNotification(payload) {
   if (action === 'silent_log') return;
 
   // Check user preference
-  const { styx_notifications_enabled } = await chrome.storage.local.get('styx_notifications_enabled');
-  if (styx_notifications_enabled === false) return;
+  const { hellm_notifications_enabled } = await chrome.storage.local.get('hellm_notifications_enabled');
+  if (hellm_notifications_enabled === false) return;
 
   const keyword = payload.keyword || 'sensitive content';
   const site    = llmFromUrl(payload.url);
@@ -158,22 +158,22 @@ async function showViolationNotification(payload) {
 
   switch (action) {
     case 'hard_block':
-      title   = '\uD83D\uDEAB STYX blocked sensitive content';
+      title   = '\uD83D\uDEAB heLLM blocked sensitive content';
       message = `Blocked "${keyword}" on ${site}.\nMessage was prevented from sending.`;
       break;
     case 'warn':
-      title   = '\u26A0\uFE0F STYX warning';
+      title   = '\u26A0\uFE0F heLLM warning';
       message = `"${keyword}" detected on ${site}.\nReview before sending.`;
       break;
     case 'redact':
-      title   = '\u2588\u2588\u2588\u2588 STYX redacted content';
+      title   = '\u2588\u2588\u2588\u2588 heLLM redacted content';
       message = `Sensitive data was redacted before sending to ${site}.`;
       break;
     default:
       return;
   }
 
-  chrome.notifications.create('styx-' + Date.now(), {
+  chrome.notifications.create('hellm-' + Date.now(), {
     type:    'basic',
     iconUrl: 'icons/icon-128.png',
     title,
@@ -199,16 +199,16 @@ function matchLlm(url, llms) {
 // ── Message router ────────────────────────────────────────────────────────────
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg.type === 'GET_POLICY') {
-    console.log('[STYX background] GET_POLICY requested.');
-    chrome.storage.local.get(['styx_rules', 'styx_llms'], (data) => {
-      console.log('[STYX background] GET_POLICY → ok, rules:', data.styx_rules?.length);
+    console.log('[heLLM background] GET_POLICY requested.');
+    chrome.storage.local.get(['hellm_rules', 'hellm_llms'], (data) => {
+      console.log('[heLLM background] GET_POLICY → ok, rules:', data.hellm_rules?.length);
       sendResponse(data);
     });
     return true;
   }
 
   if (msg.type === 'REPORT_VIOLATION') {
-    console.log('[STYX background] REPORT_VIOLATION:', msg.payload?.keyword, msg.payload?.action);
+    console.log('[heLLM background] REPORT_VIOLATION:', msg.payload?.keyword, msg.payload?.action);
     showViolationNotification(msg.payload).catch(console.warn);
     reportViolation(msg.payload)
       .then(() => sendResponse({ ok: true }))
@@ -217,17 +217,17 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
 
   if (msg.type === 'GET_LLM_STATUS') {
-    console.log('[STYX background] GET_LLM_STATUS for:', msg.url);
-    chrome.storage.local.get(['styx_llms'], ({ styx_llms }) => {
-      const llm = matchLlm(msg.url, styx_llms || []);
-      console.log('[STYX background] GET_LLM_STATUS →', llm ? `${llm.name} (${llm.status})` : 'no match');
+    console.log('[heLLM background] GET_LLM_STATUS for:', msg.url);
+    chrome.storage.local.get(['hellm_llms'], ({ hellm_llms }) => {
+      const llm = matchLlm(msg.url, hellm_llms || []);
+      console.log('[heLLM background] GET_LLM_STATUS →', llm ? `${llm.name} (${llm.status})` : 'no match');
       sendResponse({ ok: true, llm: llm || null });
     });
     return true;
   }
 
   if (msg.type === 'REFETCH_POLICY') {
-    console.log('[STYX background] REFETCH_POLICY requested.');
+    console.log('[heLLM background] REFETCH_POLICY requested.');
     fetchAndStorePolicy()
       .then(() => sendResponse({ ok: true }))
       .catch(err => sendResponse({ ok: false, error: err.message }));
@@ -242,23 +242,23 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   const { hellm_enabled: enabled } = await chrome.storage.sync.get({ hellm_enabled: true });
   if (!enabled) return;
 
-  const { styx_llms } = await chrome.storage.local.get(['styx_llms']);
-  const llm = matchLlm(tab.url, styx_llms || []);
+  const { hellm_llms } = await chrome.storage.local.get(['hellm_llms']);
+  const llm = matchLlm(tab.url, hellm_llms || []);
   if (!llm || llm.status !== 'blocked') return;
 
-  console.log(`[STYX background] Tab ${tabId} navigated to blocked LLM: ${llm.name}. Action: ${llm.action_on_block}`);
+  console.log(`[heLLM background] Tab ${tabId} navigated to blocked LLM: ${llm.name}. Action: ${llm.action_on_block}`);
 
   if (llm.action_on_block === 'redirect' && llm.redirect_to) {
-    console.log(`[STYX background] Redirecting tab ${tabId} to: ${llm.redirect_to}`);
+    console.log(`[heLLM background] Redirecting tab ${tabId} to: ${llm.redirect_to}`);
     chrome.tabs.update(tabId, { url: llm.redirect_to });
   } else {
-    const logoUrl = chrome.runtime.getURL('styx-logo.png');
+    const logoUrl = chrome.runtime.getURL('hellm-logo.png');
     chrome.scripting.executeScript({
       target: { tabId },
       func: (llmName, logoUrl) => {
-        if (document.getElementById('styx-block-overlay')) return;
+        if (document.getElementById('hellm-block-overlay')) return;
         const overlay = document.createElement('div');
-        overlay.id = 'styx-block-overlay';
+        overlay.id = 'hellm-block-overlay';
         overlay.style.cssText = [
           'position:fixed', 'inset:0', 'z-index:2147483647',
           'background:#0f1117', 'display:flex', 'flex-direction:column',
@@ -267,9 +267,9 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
           'color:#f9fafb', 'text-align:center', 'padding:40px',
         ].join(';');
         overlay.innerHTML = `
-          <img src="${logoUrl}" alt="STYX" style="width:56px;height:21px;border-radius:9px;background:#fff;padding:9px;margin-bottom:24px;" onerror="this.style.display='none'"/>
-          <div style="font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:#6b7280;font-weight:600;margin-bottom:10px;">STYX Guard</div>
-          <div id="styx-block-title" style="font-size:28px;font-weight:700;margin-bottom:12px;color:#f9fafb;"></div>
+          <img src="${logoUrl}" alt="heLLM" style="width:56px;height:21px;border-radius:9px;background:#fff;padding:9px;margin-bottom:24px;" onerror="this.style.display='none'"/>
+          <div style="font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:#6b7280;font-weight:600;margin-bottom:10px;">heLLM Guard</div>
+          <div id="hellm-block-title" style="font-size:28px;font-weight:700;margin-bottom:12px;color:#f9fafb;"></div>
           <div style="font-size:14px;color:#6b7280;max-width:380px;line-height:1.6;margin-bottom:32px;">
             Access to this AI tool has been restricted by your organisation's security policy.
           </div>
@@ -279,11 +279,11 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
         `;
         // llmName comes from server policy data — assign as TEXT, never HTML,
         // so a crafted LLM name cannot become stored XSS in the employee's page.
-        overlay.querySelector('#styx-block-title').textContent = llmName + ' is blocked';
+        overlay.querySelector('#hellm-block-title').textContent = llmName + ' is blocked';
         document.documentElement.appendChild(overlay);
       },
       args: [llm.name, logoUrl],
-    }).catch(err => console.warn('[STYX background] executeScript failed:', err.message));
+    }).catch(err => console.warn('[heLLM background] executeScript failed:', err.message));
   }
 });
 
@@ -310,48 +310,48 @@ function scanText(text, rules) {
         });
       }
     } catch (e) {
-      console.warn('[STYX] Regex error for rule:', rule.keyword, e.message);
+      console.warn('[heLLM] Regex error for rule:', rule.keyword, e.message);
     }
   }
   return matches;
 }
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
-  if (info.menuItemId !== 'styx-scan') return;
+  if (info.menuItemId !== 'hellm-scan') return;
   const selectedText = info.selectionText;
   if (!selectedText) return;
 
-  const { styx_rules } = await chrome.storage.local.get('styx_rules');
-  const matches = scanText(selectedText, styx_rules || []);
+  const { hellm_rules } = await chrome.storage.local.get('hellm_rules');
+  const matches = scanText(selectedText, hellm_rules || []);
 
   chrome.tabs.sendMessage(tab.id, {
     type:    'SHOW_SCAN_RESULTS',
     payload: { text: selectedText, matches },
-  }).catch(err => console.warn('[STYX] sendMessage failed:', err.message));
+  }).catch(err => console.warn('[heLLM] sendMessage failed:', err.message));
 });
 
 // ── Periodic sync via alarms ──────────────────────────────────────────────────
 chrome.runtime.onInstalled.addListener(async () => {
-  console.log('[STYX background] Extension installed.');
+  console.log('[heLLM background] Extension installed.');
   await autoSetUserEmail();
   fetchAndStorePolicy().catch(console.warn);
-  chrome.alarms.create('styx_policy_sync', { periodInMinutes: 1 });
+  chrome.alarms.create('hellm_policy_sync', { periodInMinutes: 1 });
   chrome.contextMenus.create({
-    id:       'styx-scan',
-    title:    'Scan with STYX Guard',
+    id:       'hellm-scan',
+    title:    'Scan with heLLM Guard',
     contexts: ['selection'],
   });
 });
 
 chrome.runtime.onStartup.addListener(async () => {
-  console.log('[STYX background] Extension startup.');
+  console.log('[heLLM background] Extension startup.');
   await autoSetUserEmail();
   fetchAndStorePolicy().catch(console.warn);
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === 'styx_policy_sync') {
-    console.log('[STYX background] Alarm fired — refreshing policy.');
+  if (alarm.name === 'hellm_policy_sync') {
+    console.log('[heLLM background] Alarm fired — refreshing policy.');
     fetchAndStorePolicy().catch(console.warn);
   }
 });

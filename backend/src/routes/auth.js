@@ -168,7 +168,7 @@ router.post('/login', loginLimiter, async (req, res) => {
     if (source === 'console' && !user.can_access_console) {
       return res.status(403).json({
         error: 'This account is extension-only',
-        message: 'Please use the STYX Guard extension. Contact your administrator if you need Console access.',
+        message: 'Please use the heLLM Guard extension. Contact your administrator if you need Console access.',
       });
     }
 

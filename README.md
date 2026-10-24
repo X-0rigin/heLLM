@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/styx.png" alt="STYX by heLLM" width="120"/>
+<img src="assets/hellm.png" alt="heLLM" width="120"/>
 
 ### Enterprise Prompt Security for the Age of AI
 
@@ -22,7 +22,7 @@ Intercept. Redact. Enforce.
 
 ## Overview
 
-**STYX** is an enterprise-grade browser extension and management platform that enforces data-loss prevention (DLP) policies across all major AI assistants — in real time, before any sensitive content leaves the organisation.
+**heLLM** is an enterprise-grade browser extension and management platform that enforces data-loss prevention (DLP) policies across all major AI assistants — in real time, before any sensitive content leaves the organisation.
 
 It sits between the employee and the LLM, scanning every outbound prompt for keywords, PII patterns, code snippets, and custom regex rules. Violations are blocked, warned, silently logged, or automatically redacted — with every event captured in a centralised audit dashboard.
 
@@ -50,7 +50,7 @@ It sits between the employee and the LLM, scanning every outbound prompt for key
 │                        EMPLOYEE BROWSER                      │
 │                                                             │
 │   ┌────────────────────────────────────────────────────┐   │
-│   │              STYX Chrome Extension                  │   │
+│   │              heLLM Chrome Extension                 │   │
 │   │                                                    │   │
 │   │  ┌──────────┐   ┌──────────┐   ┌──────────────┐  │   │
 │   │  │ content  │   │ policy   │   │   popup UI   │  │   │
@@ -65,7 +65,7 @@ It sits between the employee and the LLM, scanning every outbound prompt for key
 └──────────────────────────┼──────────────────────────────────┘
                            │
                     ┌──────▼──────────────────────┐
-                    │      STYX Backend            │
+                    │      heLLM Backend           │
                     │   Node.js + Express          │
                     │   JWT Auth · REST API        │
                     │                              │
@@ -77,7 +77,7 @@ It sits between the employee and the LLM, scanning every outbound prompt for key
                     └──────────────┬───────────────┘
                                    │
                     ┌──────────────▼───────────────┐
-                    │      STYX Dashboard           │
+                    │      heLLM Dashboard          │
                     │   React + Tailwind CSS        │
                     │                               │
                     │  Dashboard · Rules · LLMs     │
@@ -219,7 +219,7 @@ npm run build        # build for production (api.hellm.io)
 1. Open Chrome → `chrome://extensions`
 2. Enable **Developer mode** (top-right toggle)
 3. Click **Load unpacked** → select the `extension/dist/` folder
-4. Click the STYX icon → sign in with your dashboard credentials
+4. Click the heLLM icon → sign in with your dashboard credentials
 5. Navigate to any supported LLM
 
 The extension fetches policy automatically every 60 seconds.

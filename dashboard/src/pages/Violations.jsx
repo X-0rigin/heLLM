@@ -21,7 +21,7 @@ function exportCSV(rows) {
   const blob = new Blob([lines.join('\n')], { type: 'text/csv' })
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob)
-  a.download = `styx-violations-${Date.now()}.csv`
+  a.download = `hellm-violations-${Date.now()}.csv`
   a.click()
 }
 

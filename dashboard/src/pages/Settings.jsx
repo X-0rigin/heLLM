@@ -25,7 +25,7 @@ function fmtLastSaved(date) {
 function genKey() {
   const arr = new Uint8Array(24)
   crypto.getRandomValues(arr)
-  return 'styx_ak_' + Array.from(arr).map(b => b.toString(16).padStart(2, '0')).join('')
+  return 'hellm_ak_' + Array.from(arr).map(b => b.toString(16).padStart(2, '0')).join('')
 }
 
 // ── Sub-components ─────────────────────────────────────────────────────────────
@@ -385,7 +385,7 @@ export default function Settings() {
           <div className="card p-6">
             <SectionHeading>Extension API Key</SectionHeading>
             <p className="text-xs mb-4" style={{ color: 'var(--t3)' }}>
-              Paste this token into the STYX extension to enable authenticated policy sync.
+              Paste this token into the heLLM extension to enable authenticated policy sync.
             </p>
             <div
               className="rounded-lg px-3 py-2.5 font-mono text-xs truncate mb-3"

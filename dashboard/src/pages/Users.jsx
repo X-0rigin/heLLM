@@ -400,7 +400,7 @@ function UserModal({ user, groups, onSave, onClose }) {
           <div style={{ padding: '10px 12px', borderRadius: 8, background: 'var(--bg-input)', border: '1px solid var(--border-input)' }}>
             <p style={{ fontSize: 11, fontWeight: 600, color: 'var(--t3)', marginBottom: 6 }}>Employee should:</p>
             <ol style={{ fontSize: 11, color: 'var(--t4)', lineHeight: 1.8, paddingLeft: 16, margin: 0 }}>
-              <li>Install the STYX Guard extension</li>
+              <li>Install the heLLM Guard extension</li>
               <li>Log in with these credentials</li>
               <li>Change password on first login</li>
             </ol>

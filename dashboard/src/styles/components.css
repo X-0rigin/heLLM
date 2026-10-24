@@ -1,6 +1,6 @@
 /* ── Cards ───────────────────────────────────────────────────────────── */
 
-.styx-card {
+.hellm-card {
   background:    var(--color-surface);
   border:        1px solid var(--color-border);
   border-radius: var(--radius-lg);
@@ -185,11 +185,11 @@
 
 /* ── Table ───────────────────────────────────────────────────────────── */
 
-.styx-table {
+.hellm-table {
   width:           100%;
   border-collapse: collapse;
 }
-.styx-table th {
+.hellm-table th {
   background:     var(--color-bg);
   color:          var(--color-text-secondary);
   font-size:      11px;
@@ -200,19 +200,19 @@
   text-align:     left;
   border-bottom:  1px solid var(--color-border);
 }
-.styx-table td {
+.hellm-table td {
   padding:       12px 16px;
   border-bottom: 1px solid var(--color-border-light);
   font-size:     14px;
   color:         var(--color-text-primary);
 }
-.styx-table tr:hover td {
+.hellm-table tr:hover td {
   background: var(--color-bg);
 }
 
 /* ── Inputs ──────────────────────────────────────────────────────────── */
 
-.styx-input {
+.hellm-input {
   width:          100%;
   padding:        8px 12px;
   border:         1px solid var(--color-border);
@@ -224,11 +224,11 @@
   transition:     border-color 0.15s, box-shadow 0.15s;
   font-family:    var(--font-sans);
 }
-.styx-input:focus {
+.hellm-input:focus {
   border-color: var(--color-brand-600);
   box-shadow:   0 0 0 3px rgba(22, 163, 74, 0.1);
 }
-.styx-input::placeholder {
+.hellm-input::placeholder {
   color: var(--color-text-muted);
 }
 

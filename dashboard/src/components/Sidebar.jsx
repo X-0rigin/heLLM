@@ -37,8 +37,8 @@ export default function Sidebar() {
         flexShrink: 0,
       }}>
         <img
-          src="/styx-logo.svg"
-          alt="STYX"
+          src="/hellm-logo.svg"
+          alt="heLLM"
           style={{ height: 120, width: 'auto', objectFit: 'contain' }}
         />
       </div>

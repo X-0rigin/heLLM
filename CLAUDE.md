@@ -1,6 +1,6 @@
-# heLLM / STYX — contributor & agent guide
+# heLLM — contributor & agent guide
 
-STYX is a multi-tenant SaaS that stops employees from leaking sensitive data to AI tools
+heLLM is a multi-tenant SaaS that stops employees from leaking sensitive data to AI tools
 (ChatGPT, Claude, Gemini, …). It is a DLP (data-loss-prevention) product: a Chrome
 extension enforces an org's policy in the browser; a web console manages that policy; a
 Node API ties them together. The data it captures (violation snippets) often *contains the
@@ -12,7 +12,7 @@ very secrets it polices*, so security is the product, not a feature.
 |------|-----------|-------|
 | `backend/`  | REST API + Postgres | Express, `pg` (raw SQL, no ORM), JWT auth |
 | `dashboard/`| Admin console (`app.hellm.io`) | React + Vite, CSS variables design system |
-| `extension/`| Chrome MV3 extension "STYX Guard" | vanilla JS, esbuild |
+| `extension/`| Chrome MV3 extension "heLLM Guard" | vanilla JS, esbuild |
 
 The marketing site (`hellm.io`) is a **separate repo** — its signup form posts to this API
 but its code is not here.

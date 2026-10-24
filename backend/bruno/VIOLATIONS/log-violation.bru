@@ -1,0 +1,34 @@
+meta {
+  name: Log Violation
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{base_url}}/api/violations
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "rule_id": 3,
+    "keyword": "credit card",
+    "action": "hard_block",
+    "url": "https://claude.ai/chat/abc123",
+    "snippet": "...please process my credit card number 4111 1111 1111 1111..."
+  }
+}
+
+docs {
+  # Log Violation
+
+  Called by the Chrome extension when a rule fires. **No auth required.**
+
+  **Required:** `keyword`, `action`
+  **Optional:** `rule_id`, `url`, `snippet`
+
+  **Valid actions:** `hard_block`, `warn`, `silent_log`
+
+  **Returns:** `{ id: number, created_at: string }`
+}

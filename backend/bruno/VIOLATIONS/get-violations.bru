@@ -1,0 +1,40 @@
+meta {
+  name: Get Violations
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{base_url}}/api/violations
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+params:query {
+  limit: 20
+  offset: 0
+}
+
+docs {
+  # Get Violations
+
+  Returns a paginated list of violations with optional filters.
+
+  **Query params:**
+  - `limit` (default: 20, max: 200)
+  - `offset` (default: 0)
+  - `action` — `hard_block` | `warn` | `silent_log`
+  - `from` — ISO date string (e.g. `2024-01-01`)
+  - `to` — ISO date string
+  - `search` — matches keyword or snippet (ILIKE)
+  - `llm` — `claude` | `chatgpt` | `gemini` | `copilot` | `deepseek` | `perplexity`
+  - `rule_type` — `keyword` | `pii` | `file` | `code` | `regex`
+
+  Results are ordered: hard_block → warn → silent_log, then newest first.
+
+  **Returns:** `{ violations: Violation[], total: number }`
+}

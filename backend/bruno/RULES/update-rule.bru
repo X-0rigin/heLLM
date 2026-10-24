@@ -1,0 +1,35 @@
+meta {
+  name: Update Rule
+  type: http
+  seq: 4
+}
+
+patch {
+  url: {{base_url}}/api/rules/1
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "action": "warn",
+    "note": "Downgraded from hard_block to warn after review",
+    "notify": "admin"
+  }
+}
+
+docs {
+  # Update Rule
+
+  Partially updates a rule. All fields are optional — send only what you want to change.
+
+  **Updatable fields:** `keyword`, `action`, `note`, `rule_type`, `notify`
+
+  Replace `1` in the URL with the target rule id.
+
+  **Returns:** `{ rule: Rule }`
+}

@@ -1,0 +1,72 @@
+:root {
+  /* Brand */
+  --color-brand-50:  #f0fdf4;
+  --color-brand-100: #dcfce7;
+  --color-brand-200: #bbf7d0;
+  --color-brand-600: #16a34a;
+  --color-brand-700: #15803d;
+
+  /* Semantic — danger */
+  --color-danger:        #dc2626;
+  --color-danger-bg:     #fef2f2;
+  --color-danger-border: #fecaca;
+  --color-danger-text:   #991b1b;
+
+  /* Semantic — warn */
+  --color-warn:        #d97706;
+  --color-warn-bg:     #fffbeb;
+  --color-warn-border: #fde68a;
+  --color-warn-text:   #92400e;
+
+  /* Semantic — log */
+  --color-log:        #2563eb;
+  --color-log-bg:     #eff6ff;
+  --color-log-border: #bfdbfe;
+  --color-log-text:   #1e40af;
+
+  /* Semantic — redact */
+  --color-redact:        #0d9488;
+  --color-redact-bg:     #f0fdfa;
+  --color-redact-border: #99f6e4;
+  --color-redact-text:   #134e4a;
+
+  /* Neutrals */
+  --color-bg:             #f9fafb;
+  --color-surface:        #ffffff;
+  --color-border:         #e5e7eb;
+  --color-border-light:   #f3f4f6;
+  --color-text-primary:   #111827;
+  --color-text-secondary: #6b7280;
+  --color-text-muted:     #9ca3af;
+
+  /* Sidebar */
+  --sidebar-bg:            #000000;
+  --sidebar-border:        #1f2937;
+  --sidebar-text:          #6b7280;
+  --sidebar-text-active:   #ffffff;
+  --sidebar-active-bg:     rgba(22, 163, 74, 0.1);
+  --sidebar-active-border: #16a34a;
+
+  /* Typography */
+  --font-sans: 'Inter', sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+
+  /* Spacing */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* Radius */
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+
+  /* Shadows */
+  --shadow-card:     0 1px 3px rgba(0,0,0,0.06);
+  --shadow-modal:    0 8px 32px rgba(0,0,0,0.12);
+  --shadow-dropdown: 0 4px 16px rgba(0,0,0,0.08);
+}

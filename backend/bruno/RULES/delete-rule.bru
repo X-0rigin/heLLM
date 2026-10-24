@@ -1,0 +1,25 @@
+meta {
+  name: Delete Rule
+  type: http
+  seq: 5
+}
+
+delete {
+  url: {{base_url}}/api/rules/1
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  # Delete Rule
+
+  Deletes a single rule by id.
+
+  Replace `1` in the URL with the target rule id.
+
+  **Returns:** `{ deleted: number }` — the deleted rule id
+}

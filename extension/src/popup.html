@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>STYX Guard</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+
+  <!-- ── Login View ── -->
+  <div id="login-view" style="display:none">
+    <div class="header">
+      <div class="brand">
+        <div class="brand-logo"><img src="styx-logo.png" alt="STYX" /></div>
+        <div>
+          <div class="brand-name">STYX Guard</div>
+          <div class="brand-sub">LLM Security</div>
+        </div>
+      </div>
+    </div>
+    <div class="login-body">
+      <div class="login-title" id="login-title">Sign in</div>
+      <div class="login-subtitle" id="login-subtitle">Enter your credentials to continue</div>
+      <div class="login-field">
+        <input type="email" id="login-email" class="login-input" placeholder="Email" autocomplete="email" />
+        <small class="email-status" id="email-status"></small>
+      </div>
+      <div class="login-field">
+        <input type="password" id="login-password" class="login-input" placeholder="Password" autocomplete="current-password" />
+      </div>
+      <div class="login-error" id="login-error"></div>
+      <button class="login-btn" id="login-btn">Sign In</button>
+      <a href="#" id="forgot-link" class="forgot-link">Forgot password?</a>
+    </div>
+
+    <div class="signup-section" id="signup-section">
+      <div class="signup-block">
+        <div class="signup-title">New to STYX?</div>
+        <div class="signup-subtitle">Free to get started &mdash; no credit card required</div>
+        <a href="https://hellm.io/signup" target="_blank" class="signup-link" id="signup-link">
+          Create account at hellm.io &rarr;
+        </a>
+      </div>
+      <div class="signup-block">
+        <div class="signup-title">Got an invite from your admin?</div>
+        <div class="signup-subtitle">Use the credentials sent to your email</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Main View ── -->
+  <div id="main-view" style="display:none">
+
+    <!-- Header -->
+    <div class="header">
+      <div class="brand">
+        <div class="brand-logo"><img src="styx-logo.png" alt="STYX" /></div>
+        <div>
+          <div class="brand-name">STYX Guard</div>
+          <div class="brand-sub">LLM Security</div>
+        </div>
+      </div>
+      <div class="llm-pill" id="llm-pill">
+        <span class="llm-label" id="llm-label">Detecting&hellip;</span>
+      </div>
+    </div>
+
+    <!-- Password reset banner (hidden by default) -->
+    <div id="reset-banner" style="display:none">
+      <div class="reset-banner">
+        <span class="reset-icon">&#x26A0;&#xFE0F;</span>
+        <div class="reset-text">
+          <strong>Temporary password</strong>
+          <span>Please change your password.</span>
+        </div>
+        <a href="#" id="reset-banner-change" class="reset-link">Change &rarr;</a>
+      </div>
+    </div>
+
+    <!-- Status card -->
+    <div class="status-card disabled" id="status-card">
+      <div class="status-left">
+        <div class="status-dot"></div>
+        <div>
+          <div class="status-label" id="status-label">Loading</div>
+          <div class="status-desc" id="status-desc">Checking status&hellip;</div>
+        </div>
+      </div>
+      <!-- Toggle only visible for admins -->
+      <label class="switch" id="toggle-wrap" title="Enable protection" style="display:none">
+        <input type="checkbox" id="toggle" />
+        <span class="slider"></span>
+      </label>
+    </div>
+
+    <!-- Stats -->
+    <div class="stats">
+      <div class="stat">
+        <div class="stat-value" id="rule-count">&mdash;</div>
+        <div class="stat-label">Active Rules</div>
+      </div>
+      <div class="stat">
+        <div class="stat-value" id="llm-count">&mdash;</div>
+        <div class="stat-label">LLMs Monitored</div>
+      </div>
+    </div>
+
+    <!-- User info -->
+    <div class="user-info" id="user-info">
+      <div class="user-avatar" id="user-avatar"></div>
+      <div class="user-detail">
+        <div class="user-name" id="user-name"></div>
+        <div class="user-email" id="user-email-display"></div>
+        <div class="user-org" id="user-org"></div>
+      </div>
+    </div>
+
+    <!-- Password change form (hidden by default) -->
+    <div id="pw-change-section" style="display:none">
+      <div class="pw-change-card">
+        <div class="pw-change-title">Change Password</div>
+        <input type="password" id="pw-current" class="login-input pw-input" placeholder="Current password" />
+        <input type="password" id="pw-new" class="login-input pw-input" placeholder="New password (min 8 chars)" />
+        <input type="password" id="pw-confirm" class="login-input pw-input" placeholder="Confirm new password" />
+        <div class="pw-error" id="pw-error"></div>
+        <div class="pw-actions">
+          <button class="pw-btn pw-cancel" id="pw-cancel">Cancel</button>
+          <button class="pw-btn pw-save" id="pw-save">Save</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+
+    <!-- Footer -->
+    <div class="footer">
+      <button class="footer-btn" id="change-pw-btn">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+        </svg>
+        Change Password
+      </button>
+      <!-- Console button only for admins -->
+      <button class="footer-btn" id="console-btn" style="display:none">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>
+        </svg>
+        Open STYX Console
+      </button>
+      <button class="footer-btn signout-btn" id="signout-btn">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>
+        </svg>
+        Sign Out
+      </button>
+    </div>
+
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

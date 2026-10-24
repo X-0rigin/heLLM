@@ -1,0 +1,38 @@
+meta {
+  name: Get Settings
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{base_url}}/api/settings
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  # Get Settings
+
+  **⚠ Not yet implemented in the backend.**
+
+  This route needs to be created at `backend/src/routes/settings.js` and mounted in `app.js`.
+
+  Suggested response shape:
+  ```json
+  {
+    "org_name": "Acme Corp",
+    "notify_email": "security@acme.com",
+    "sync_interval": 60,
+    "api_key": "styx_ak_...",
+    "notifications": {
+      "hard_block": { "enabled": true,  "email": "security@acme.com" },
+      "warn":       { "enabled": false, "email": "security@acme.com" },
+      "silent_log": { "enabled": false, "email": "security@acme.com" }
+    }
+  }
+  ```
+}

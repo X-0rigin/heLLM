@@ -1,0 +1,13 @@
+{
+  "name": "styx-extension",
+  "version": "2.1.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node build.mjs dev",
+    "build": "node build.mjs production"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

@@ -1,0 +1,370 @@
+const { Resend } = require('resend');
+
+const apiKey = process.env.RESEND_API_KEY;
+const resend = apiKey ? new Resend(apiKey) : null;
+const FROM = process.env.RESEND_FROM_EMAIL || 'onboarding@hellm.io';
+
+function requireResend() {
+  if (!resend) throw new Error('Email service not configured (RESEND_API_KEY missing)');
+  return resend;
+}
+
+async function sendInviteEmail({ email, name, tempPassword, orgName }) {
+  const firstName = name ? name.split(' ')[0] : '';
+
+  const html = `
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <meta charset="UTF-8">
+      <title>Welcome to STYX</title>
+    </head>
+    <body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+                 background:#f8fafc;margin:0;padding:40px 20px;">
+      <div style="max-width:560px;margin:0 auto;background:#fff;
+                  border-radius:12px;padding:40px;
+                  box-shadow:0 4px 20px rgba(0,0,0,0.06);">
+
+        <div style="font-family:Georgia,serif;font-size:32px;
+                    font-weight:700;color:#0a0d12;margin-bottom:8px;">
+          ST<span style="color:#16a34a;">Y</span>X
+        </div>
+        <div style="color:#6b7280;font-size:13px;
+                    letter-spacing:0.08em;text-transform:uppercase;
+                    margin-bottom:32px;">
+          by heLLM
+        </div>
+
+        <h1 style="font-size:24px;color:#0a0d12;margin-bottom:16px;">
+          Welcome${firstName ? ' ' + firstName : ''}
+        </h1>
+
+        <p style="color:#374151;line-height:1.6;margin-bottom:24px;">
+          ${orgName ? '<strong>' + orgName + '</strong>' : 'Your organisation'}
+          has added you to STYX &mdash; an enterprise security tool that
+          protects you when using AI tools like ChatGPT, Claude and Gemini.
+        </p>
+
+        <div style="background:#f0fdf4;border-left:3px solid #16a34a;
+                    padding:16px 20px;border-radius:6px;margin-bottom:24px;">
+          <div style="color:#15803d;font-weight:600;font-size:14px;
+                      margin-bottom:4px;">
+            Your login credentials
+          </div>
+          <div style="font-family:Menlo,Monaco,monospace;font-size:13px;
+                      color:#0a0d12;line-height:1.8;">
+            Email: ${email}<br>
+            Password: <strong>${tempPassword}</strong>
+          </div>
+        </div>
+
+        <h3 style="font-size:16px;color:#0a0d12;margin-bottom:12px;">
+          Setup &mdash; 3 simple steps
+        </h3>
+
+        <ol style="color:#374151;line-height:1.8;padding-left:20px;
+                   margin-bottom:24px;">
+          <li>
+            Install STYX Guard from the
+            <a href="https://chrome.google.com/webstore"
+               style="color:#16a34a;">Chrome Web Store</a>
+          </li>
+          <li>Click the STYX Guard icon in your toolbar</li>
+          <li>Log in with the credentials above</li>
+        </ol>
+
+        <div style="text-align:center;margin:32px 0;">
+          <a href="https://chrome.google.com/webstore"
+             style="display:inline-block;background:#16a34a;
+                    color:white;padding:14px 32px;border-radius:8px;
+                    text-decoration:none;font-weight:600;">
+            Install STYX Guard &rarr;
+          </a>
+        </div>
+
+        <div style="border-top:1px solid #e5e7eb;padding-top:24px;
+                    margin-top:32px;color:#6b7280;font-size:13px;
+                    line-height:1.6;">
+          <p style="margin:0 0 8px;">
+            <strong>Important:</strong> Change your password on
+            first login via the extension.
+          </p>
+          <p style="margin:0;">
+            Questions? Reply to this email or contact
+            <a href="mailto:support@hellm.io"
+               style="color:#16a34a;">support@hellm.io</a>
+          </p>
+        </div>
+
+        <div style="text-align:center;margin-top:32px;
+                    color:#9ca3af;font-size:12px;">
+          &copy; 2026 heLLM &middot;
+          <a href="https://hellm.io/privacy"
+             style="color:#9ca3af;">Privacy Policy</a>
+        </div>
+      </div>
+    </body>
+    </html>
+  `;
+
+  return requireResend().emails.send({
+    from: FROM,
+    to: email,
+    subject: `Welcome to STYX${orgName ? ' — ' + orgName : ''}`,
+    html,
+  });
+}
+
+async function sendPasswordResetEmail({ email, name, resetToken }) {
+  const resetUrl = `https://app.hellm.io/reset-password?token=${resetToken}`;
+  const firstName = name ? name.split(' ')[0] : '';
+
+  const html = `
+    <!DOCTYPE html>
+    <html>
+    <head><meta charset="UTF-8"><title>Reset Password</title></head>
+    <body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+                 background:#f8fafc;margin:0;padding:40px 20px;">
+      <div style="max-width:560px;margin:0 auto;background:#fff;
+                  border-radius:12px;padding:40px;
+                  box-shadow:0 4px 20px rgba(0,0,0,0.06);">
+
+        <div style="font-family:Georgia,serif;font-size:32px;
+                    font-weight:700;color:#0a0d12;margin-bottom:32px;">
+          ST<span style="color:#16a34a;">Y</span>X
+        </div>
+
+        <h1 style="font-size:24px;color:#0a0d12;margin-bottom:16px;">
+          Password reset request
+        </h1>
+
+        <p style="color:#374151;line-height:1.6;margin-bottom:24px;">
+          Hi${firstName ? ' ' + firstName : ''},<br><br>
+          We received a request to reset your STYX password.
+          Click the button below to set a new password.
+          This link will expire in 1 hour.
+        </p>
+
+        <div style="text-align:center;margin:32px 0;">
+          <a href="${resetUrl}"
+             style="display:inline-block;background:#16a34a;
+                    color:white;padding:14px 32px;border-radius:8px;
+                    text-decoration:none;font-weight:600;">
+            Reset Password &rarr;
+          </a>
+        </div>
+
+        <p style="color:#6b7280;font-size:13px;
+                  line-height:1.6;margin-top:24px;">
+          If you didn&rsquo;t request this, you can safely ignore this email.
+          Your password will remain unchanged.
+        </p>
+
+        <p style="color:#9ca3af;font-size:12px;margin-top:32px;
+                  word-break:break-all;">
+          Or copy this link: ${resetUrl}
+        </p>
+      </div>
+    </body>
+    </html>
+  `;
+
+  return requireResend().emails.send({
+    from: FROM,
+    to: email,
+    subject: 'Reset your STYX password',
+    html,
+  });
+}
+
+async function sendWelcomeEmail({ email, name, company }) {
+  const firstName = name ? name.split(' ')[0] : '';
+
+  const html = `
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <meta charset="UTF-8">
+      <title>Welcome to STYX</title>
+    </head>
+    <body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+                 background:#f8fafc;margin:0;padding:40px 20px;">
+      <div style="max-width:560px;margin:0 auto;background:#fff;
+                  border-radius:12px;padding:40px;
+                  box-shadow:0 4px 20px rgba(0,0,0,0.06);">
+
+        <div style="font-family:Georgia,serif;font-size:32px;
+                    font-weight:700;color:#0a0d12;margin-bottom:8px;">
+          ST<span style="color:#16a34a;">Y</span>X
+        </div>
+        <div style="color:#6b7280;font-size:13px;
+                    letter-spacing:0.08em;text-transform:uppercase;
+                    margin-bottom:32px;">
+          by heLLM
+        </div>
+
+        <h1 style="font-size:24px;color:#0a0d12;margin-bottom:16px;">
+          Welcome${firstName ? ' ' + firstName : ''}
+        </h1>
+
+        <p style="color:#374151;line-height:1.6;margin-bottom:24px;">
+          Your STYX account for <strong>${company}</strong> is ready.
+        </p>
+
+        <h3 style="font-size:16px;color:#0a0d12;margin-bottom:12px;">
+          Get started in 3 steps
+        </h3>
+
+        <ol style="color:#374151;line-height:1.8;padding-left:20px;
+                   margin-bottom:24px;">
+          <li>
+            <strong>Set up your security rules</strong> in the
+            STYX Console at <a href="https://app.hellm.io"
+            style="color:#16a34a;">app.hellm.io</a>
+          </li>
+          <li>
+            <strong>Install STYX Guard</strong> from the
+            <a href="https://chromewebstore.google.com/detail/styx-guard-%E2%80%94-enterprise-a/bbgkljcnehfmdfihfpahfinmpennkilc"
+            style="color:#16a34a;">Chrome Web Store</a>
+          </li>
+          <li>
+            <strong>Invite your team members</strong> from
+            Console &rarr; Users
+          </li>
+        </ol>
+
+        <div style="text-align:center;margin:32px 0;">
+          <a href="https://app.hellm.io"
+             style="display:inline-block;background:#16a34a;
+                    color:white;padding:14px 32px;border-radius:8px;
+                    text-decoration:none;font-weight:600;">
+            Open STYX Console &rarr;
+          </a>
+        </div>
+
+        <div style="background:#f0fdf4;border-left:3px solid #16a34a;
+                    padding:16px 20px;border-radius:6px;margin-bottom:24px;">
+          <div style="color:#15803d;font-weight:600;font-size:14px;
+                      margin-bottom:4px;">
+            What&rsquo;s included
+          </div>
+          <ul style="color:#374151;font-size:13px;margin:8px 0 0;
+                     padding-left:20px;line-height:1.6;">
+            <li>Up to 25 users</li>
+            <li>All AI platforms supported</li>
+            <li>All enforcement modes</li>
+            <li>Full Console access</li>
+            <li>Direct founder support</li>
+          </ul>
+        </div>
+
+        <div style="border-top:1px solid #e5e7eb;padding-top:24px;
+                    margin-top:32px;color:#6b7280;font-size:13px;
+                    line-height:1.6;">
+          Questions? Just reply to this email or contact
+          <a href="mailto:support@hellm.io"
+             style="color:#16a34a;">support@hellm.io</a>
+        </div>
+
+        <div style="text-align:center;margin-top:32px;
+                    color:#9ca3af;font-size:12px;">
+          &copy; 2026 heLLM &middot;
+          <a href="https://hellm.io/privacy"
+             style="color:#9ca3af;">Privacy Policy</a>
+        </div>
+      </div>
+    </body>
+    </html>
+  `;
+
+  return requireResend().emails.send({
+    from: FROM,
+    to: email,
+    subject: 'Welcome to STYX',
+    html,
+  });
+}
+
+// Inbound contact-form message. Goes to support@hellm.io (or whatever
+// CONTACT_INBOX_EMAIL is set to). Reply-To is the sender's address so the
+// support team can hit "Reply" and respond directly to them.
+async function sendContactMessage({ name, email, company, topic, message }) {
+  const inbox = process.env.CONTACT_INBOX_EMAIL || 'support@hellm.io';
+
+  // Escape user input for safe inclusion in HTML
+  const esc = (s) => String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+  const html = `
+    <!DOCTYPE html>
+    <html>
+    <head><meta charset="UTF-8"><title>New contact form message</title></head>
+    <body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+                 background:#f8fafc;margin:0;padding:32px 20px;">
+      <div style="max-width:560px;margin:0 auto;background:#fff;
+                  border-radius:12px;padding:32px;
+                  box-shadow:0 4px 20px rgba(0,0,0,0.06);">
+
+        <div style="font-family:Georgia,serif;font-size:22px;font-weight:700;
+                    color:#0a0d12;margin-bottom:6px;">
+          ST<span style="color:#16a34a;">Y</span>X
+        </div>
+        <div style="color:#6b7280;font-size:12px;letter-spacing:0.08em;
+                    text-transform:uppercase;margin-bottom:24px;">
+          New contact form message
+        </div>
+
+        <table style="width:100%;border-collapse:collapse;font-size:14px;
+                      color:#0a0d12;margin-bottom:20px;">
+          <tr>
+            <td style="padding:8px 0;width:90px;color:#6b7280;font-size:12px;
+                       text-transform:uppercase;letter-spacing:0.06em;
+                       vertical-align:top;">From</td>
+            <td style="padding:8px 0;"><strong>${esc(name)}</strong> &lt;${esc(email)}&gt;</td>
+          </tr>
+          ${company ? `<tr>
+            <td style="padding:8px 0;width:90px;color:#6b7280;font-size:12px;
+                       text-transform:uppercase;letter-spacing:0.06em;
+                       vertical-align:top;">Company</td>
+            <td style="padding:8px 0;">${esc(company)}</td>
+          </tr>` : ''}
+          <tr>
+            <td style="padding:8px 0;width:90px;color:#6b7280;font-size:12px;
+                       text-transform:uppercase;letter-spacing:0.06em;
+                       vertical-align:top;">Topic</td>
+            <td style="padding:8px 0;">${esc(topic)}</td>
+          </tr>
+        </table>
+
+        <div style="border-top:1px solid #e5e7eb;padding-top:20px;
+                    color:#374151;line-height:1.6;white-space:pre-wrap;
+                    font-size:14px;">${esc(message)}</div>
+
+        <div style="border-top:1px solid #e5e7eb;padding-top:16px;
+                    margin-top:24px;color:#9ca3af;font-size:12px;">
+          Hit reply to respond directly to ${esc(name)}.
+        </div>
+      </div>
+    </body>
+    </html>
+  `;
+
+  return requireResend().emails.send({
+    from: FROM,
+    to: inbox,
+    replyTo: email,
+    subject: `[Contact · ${topic}] ${name}${company ? ' · ' + company : ''}`,
+    html,
+  });
+}
+
+module.exports = {
+  sendInviteEmail,
+  sendPasswordResetEmail,
+  sendWelcomeEmail,
+  sendContactMessage,
+};

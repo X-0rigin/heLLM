@@ -1,0 +1,228 @@
+@import './styles/tokens.css';
+@import './styles/components.css';
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ═══════════════════════════════════════════════════
+   FONTS
+   ═══════════════════════════════════════════════════ */
+* { font-family: 'Inter', sans-serif; }
+code, .font-mono { font-family: 'JetBrains Mono', monospace; }
+
+/* ═══════════════════════════════════════════════════
+   CSS VARIABLES — Light enterprise theme (default)
+   ═══════════════════════════════════════════════════ */
+:root {
+  /* Backgrounds */
+  --bg:           #17a34a14;
+  --bg-card:      #ffffff;
+  --bg-sidebar:   #0f1117;
+  --bg-input:     rgba(0,0,0,0.035);
+  --bg-hover:     rgba(0,0,0,0.045);
+  --bg-row-alt:   rgba(0,0,0,0.018);
+  --bg-overlay:   rgba(15,23,42,0.55);
+  --bg-code:      rgba(0,0,0,0.04);
+
+  /* Borders */
+  --border:       #bcbcbc00;
+  --border-input: rgba(0,0,0,0.11);
+
+  /* Text hierarchy */
+  --t1: #111827;
+  --t2: #374151;
+  --t3: #6b7280;
+  --t4: #9ca3af;
+  --t5: #9c9d9f;
+
+  /* Accent — brand green */
+  --accent:        #16a34a;
+  --accent-hover:  #15803d;
+  --accent-muted:  rgba(22,163,74,0.1);
+  --accent-border: rgba(22,163,74,0.25);
+  --on-accent:     #ffffff;
+
+  /* Charts */
+  --chart-grid:      #f3f4f6;
+  --chart-axis:      #9ca3af;
+  --chart-axis-line: #e5e7eb;
+
+  /* Shadow */
+  --shadow: 0 1px 3px rgba(0,0,0,0.06), 0 1px 2px rgba(0,0,0,0.04);
+}
+
+/* ═══════════════════════════════════════════════════
+   DARK THEME (opt-in via html.dark)
+   ═══════════════════════════════════════════════════ */
+html.dark {
+  --bg:           #0a0f1e;
+  --bg-card:      rgba(13,20,36,0.85);
+  --bg-sidebar:   rgba(10,15,30,0.98);
+  --bg-input:     rgba(255,255,255,0.04);
+  --bg-hover:     rgba(255,255,255,0.045);
+  --bg-row-alt:   rgba(255,255,255,0.012);
+  --bg-overlay:   rgba(0,0,0,0.72);
+  --bg-code:      rgba(0,0,0,0.3);
+
+  --border:       rgba(255,255,255,0.065);
+  --border-input: rgba(255,255,255,0.09);
+
+  --t1: #e2e8f0;
+  --t2: rgba(226,232,240,0.65);
+  --t3: rgba(226,232,240,0.42);
+  --t4: rgba(226,232,240,0.27);
+  --t5: rgba(226,232,240,0.15);
+
+  --accent:        #22c55e;
+  --accent-hover:  #16a34a;
+  --accent-muted:  rgba(34,197,94,0.09);
+  --accent-border: rgba(34,197,94,0.22);
+  --on-accent:     #0a0f1e;
+
+  --chart-grid:      rgba(255,255,255,0.04);
+  --chart-axis:      #475569;
+  --chart-axis-line: #1e293b;
+
+  --shadow: 0 4px 20px rgba(0,0,0,0.45);
+}
+
+/* ═══════════════════════════════════════════════════
+   SMOOTH THEME TRANSITIONS
+   ═══════════════════════════════════════════════════ */
+body,
+aside, header, main, nav, section, footer,
+.card, button, input, select, textarea,
+table, thead, tbody, tr, th, td,
+[class*="border-"] {
+  transition:
+    color          0.3s ease,
+    background-color 0.3s ease,
+    border-color   0.3s ease,
+    box-shadow     0.3s ease;
+}
+[class*="animate-"] { transition: none !important; }
+
+/* ═══════════════════════════════════════════════════
+   SCROLLBARS
+   ═══════════════════════════════════════════════════ */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+::-webkit-scrollbar { width: 5px; height: 5px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+/* ═══════════════════════════════════════════════════
+   BASE
+   ═══════════════════════════════════════════════════ */
+body {
+  background:              #f9fafb;
+  color:                   var(--t1);
+  font-family:             'Inter', sans-serif;
+  -webkit-font-smoothing:  antialiased;
+}
+
+/* ═══════════════════════════════════════════════════
+   UTILITY CLASSES
+   ═══════════════════════════════════════════════════ */
+@layer utilities {
+
+  /* — Card — */
+  .card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    box-shadow: var(--shadow);
+  }
+  .card-hover { transition: border-color 0.2s, box-shadow 0.2s; }
+  .card-hover:hover {
+    border-color: var(--accent-border);
+    box-shadow: 0 4px 12px rgba(22,163,74,0.1);
+  }
+
+  /* — Animations — */
+  .animate-fade-in  { animation: fadeIn  0.2s ease-out; }
+  .animate-slide-up { animation: slideUp 0.25s ease-out; }
+
+  /* — Form field label — */
+  .field-label {
+    display: block;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--t4);
+    font-weight: 500;
+    margin-bottom: 6px;
+  }
+
+  /* — Form field input — */
+  .field-input {
+    width: 100%;
+    background: var(--bg-input);
+    border: 1px solid var(--border-input);
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 14px;
+    color: var(--t1);
+    outline: none;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+  }
+  .field-input:focus {
+    border-color: var(--accent-border);
+    background: var(--accent-muted);
+  }
+  .field-input::placeholder { color: var(--t4); }
+  .field-input.with-icon { padding-left: 34px; }
+  select.field-input option { background: var(--bg); color: var(--t1); }
+
+  /* — Sidebar nav items (dark sidebar context) — */
+  .nav-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 500;
+    color: #ffffff;
+    border: 1px solid transparent;
+    border-left: 2px solid transparent;
+    text-decoration: none;
+    transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+  }
+  .nav-item:hover {
+    color: #d1d5db;
+    background: rgba(255,255,255,0.05);
+    border-left-color: transparent;
+  }
+  .nav-item.active {
+    color: #ffffff;
+    background: #16a34a;
+    border-left: 2px solid #ffffff;
+    border-radius: 0 8px 8px 0;
+  }
+  .nav-icon { color: #ffffff; transition: color 0.15s ease; }
+  .nav-item:hover .nav-icon { color: #ffffff; }
+  .nav-item.active .nav-icon { color: #ffffff !important; }
+
+  /* — Gradient text — */
+  .text-gradient {
+    background: linear-gradient(135deg, #16a34a, #22c55e);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+
+  /* — Glows — */
+  .glow-accent { box-shadow: 0 0 22px rgba(22,163,74,0.2); }
+  .glow-danger { box-shadow: 0 0 20px rgba(220,38,38,0.14); }
+}
+
+/* ═══════════════════════════════════════════════════
+   KEYFRAMES
+   ═══════════════════════════════════════════════════ */
+@keyframes fadeIn  { from { opacity: 0 }                              to { opacity: 1 } }
+@keyframes slideUp { from { opacity: 0; transform: translateY(8px) } to { opacity: 1; transform: translateY(0) } }

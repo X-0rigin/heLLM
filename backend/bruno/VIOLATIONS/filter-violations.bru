@@ -1,0 +1,36 @@
+meta {
+  name: Filter Violations
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{base_url}}/api/violations
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+params:query {
+  action: hard_block
+  llm: claude
+  from: 2024-01-01
+  to: 2024-12-31
+  rule_type: keyword
+  search: password
+  limit: 50
+  offset: 0
+}
+
+docs {
+  # Filter Violations
+
+  Same endpoint as Get Violations but with all filter params pre-filled as a reference.
+
+  Adjust or remove params as needed for your query.
+
+  **Returns:** `{ violations: Violation[], total: number }`
+}

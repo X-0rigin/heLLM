@@ -1,0 +1,45 @@
+meta {
+  name: Create LLM
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{base_url}}/api/llms
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "name": "Mistral",
+    "domain": "chat.mistral.ai",
+    "status": "warn",
+    "action_on_block": "hard_block",
+    "redirect_to": null,
+    "logo_key": "mistral",
+    "color": "#ff7000",
+    "favicon_url": "https://chat.mistral.ai/favicon.ico"
+  }
+}
+
+docs {
+  # Create LLM
+
+  Adds a new LLM entry to the allow/block list.
+
+  **Required:** `name`, `domain`
+  **Optional:** `status` (default: `"allowed"`), `action_on_block` (default: `"hard_block"`),
+  `redirect_to`, `logo_key`, `color`, `favicon_url`
+
+  **Valid statuses:** `allowed`, `blocked`, `warn`
+  **Valid action_on_block:** `hard_block`, `redirect`
+
+  Returns `409` if the domain already exists.
+
+  **Returns:** `{ llm: LLM }`
+}

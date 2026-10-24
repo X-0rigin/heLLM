@@ -1,0 +1,36 @@
+meta {
+  name: Update LLM
+  type: http
+  seq: 3
+}
+
+patch {
+  url: {{base_url}}/api/llms/1
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "status": "blocked",
+    "action_on_block": "hard_block",
+    "redirect_to": null,
+    "favicon_url": "https://claude.ai/favicon.ico"
+  }
+}
+
+docs {
+  # Update LLM
+
+  Partially updates an LLM entry. All fields are optional.
+
+  **Updatable fields:** `status`, `action_on_block`, `redirect_to`, `favicon_url`
+
+  Replace `1` in the URL with the target LLM id.
+
+  **Returns:** `{ llm: LLM }`
+}

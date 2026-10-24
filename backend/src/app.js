@@ -1,0 +1,149 @@
+require('dotenv').config();
+const express = require('express');
+const cors    = require('cors');
+const helmet  = require('helmet');
+
+const bcrypt           = require('bcryptjs');
+const rateLimit        = require('express-rate-limit');
+const db               = require('./db');
+const authRoutes       = require('./routes/auth');
+const policyRoutes     = require('./routes/policy');
+const violationsRoutes = require('./routes/violations');
+const rulesRoutes      = require('./routes/rules');
+const llmsRoutes       = require('./routes/llms');
+const dashboardRoutes  = require('./routes/dashboard');
+const settingsRoutes   = require('./routes/settings');
+const usersRoutes      = require('./routes/users');
+const groupsRoutes     = require('./routes/groups');
+const searchRoutes     = require('./routes/search');
+const contactRoutes    = require('./routes/contact');
+
+const app = express();
+app.set('trust proxy', 1); // trust Railway/Cloudflare proxy for X-Forwarded-For
+
+// ── Security headers ──────────────────────────────────────────────────────────
+app.use(helmet({
+  crossOriginResourcePolicy: { policy: 'cross-origin' }, // needed for extension
+}));
+
+// ── CORS ──────────────────────────────────────────────────────────────────────
+const allowedOrigins = [
+  'https://claude.ai',
+  'https://chatgpt.com',
+  'https://gemini.google.com',
+  'https://copilot.microsoft.com',
+  'https://chat.deepseek.com',
+  'https://perplexity.ai',
+  'http://localhost:5173',
+  'http://localhost:3000',
+  'https://app.hellm.io',
+  'https://console.hellm.io',
+  'https://hellm.io',
+  process.env.FRONTEND_URL,
+].filter(Boolean);
+
+app.use(cors({
+  origin: (origin, callback) => {
+    // Allow requests with no origin (mobile apps, curl, Postman, extension)
+    if (!origin) return callback(null, true);
+    // Allow chrome extensions
+    if (/^chrome-extension:\/\//.test(origin)) return callback(null, true);
+    if (allowedOrigins.includes(origin)) {
+      callback(null, true);
+    } else {
+      console.log('[cors] blocked:', origin);
+      callback(new Error('Not allowed by CORS'));
+    }
+  },
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'x-admin-secret'],
+}));
+
+// ── Body parsing — enforce size limit to prevent payload flooding ──────────────
+app.use(express.json({ limit: '64kb' }));
+
+// ── Routes ────────────────────────────────────────────────────────────────────
+app.get('/health', (_req, res) => res.json({ status: 'ok' }));
+
+app.get('/api/health', (req, res) => {
+  res.json({
+    status: 'ok',
+    version: '2.0.0',
+    timestamp: new Date().toISOString(),
+    environment: process.env.NODE_ENV,
+  });
+});
+
+// ── One-time setup endpoint ───────────────────────────────────────────────────
+// Rate limited to 5 attempts per hour to prevent brute-force on the secret.
+const setupLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many setup attempts. Try again later.' },
+});
+
+app.post('/api/setup', setupLimiter, async (req, res) => {
+  // Refuse if SETUP_SECRET is not configured
+  if (!process.env.SETUP_SECRET) {
+    return res.status(503).json({ error: 'Setup is not configured on this server.' });
+  }
+
+  const { secret, email, password } = req.body;
+
+  if (typeof secret !== 'string' || secret !== process.env.SETUP_SECRET) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+
+  if (!email || typeof email !== 'string' || !password || typeof password !== 'string') {
+    return res.status(400).json({ error: 'email and password are required' });
+  }
+
+  if (password.length < 8) {
+    return res.status(400).json({ error: 'password must be at least 8 characters' });
+  }
+
+  try {
+    // One-time use: refuse if any admin user already exists
+    const { rows } = await db.query(`SELECT id FROM users WHERE role = 'admin' LIMIT 1`);
+    if (rows.length > 0) {
+      return res.status(409).json({ error: 'Setup has already been completed.' });
+    }
+
+    const hash = await bcrypt.hash(password, 12);
+
+    await db.query(
+      `INSERT INTO users (email, password, role) VALUES ($1, $2, 'admin')`,
+      [email.toLowerCase().trim(), hash]
+    );
+
+    console.log('[setup] Admin user created:', email);
+    res.json({ success: true, email: email.toLowerCase().trim() });
+  } catch (err) {
+    console.error('[setup]', err.message);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+app.use('/api/auth',       authRoutes);
+app.use('/api/policy',     policyRoutes);
+app.use('/api/violations', violationsRoutes);
+app.use('/api/rules',      rulesRoutes);
+app.use('/api/llms',       llmsRoutes);
+app.use('/api/dashboard',  dashboardRoutes);
+app.use('/api/settings',   settingsRoutes);
+app.use('/api/users',      usersRoutes);
+app.use('/api/groups',     groupsRoutes);
+app.use('/api/contact',    contactRoutes);
+app.use('/api/search',     searchRoutes);
+
+// ── Error handlers ────────────────────────────────────────────────────────────
+app.use((_req, res) => res.status(404).json({ error: 'Not found' }));
+app.use((err, _req, res, _next) => {
+  console.error('[error]', err.message);
+  res.status(500).json({ error: 'Internal server error' });
+});
+
+module.exports = app;

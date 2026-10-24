@@ -1,0 +1,38 @@
+meta {
+  name: Clear All Violations
+  type: http
+  seq: 4
+}
+
+delete {
+  url: {{base_url}}/api/violations/bulk
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  # Clear All Violations
+
+  **⚠ Not yet implemented in the backend.**
+
+  This endpoint needs to be added to `backend/src/routes/violations.js`:
+
+  ```js
+  // DELETE /api/violations/bulk — wipe all violation records
+  router.delete('/bulk', requireAuth, async (_req, res) => {
+    try {
+      const { rowCount } = await db.query('DELETE FROM violations');
+      res.json({ deleted: rowCount });
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  });
+  ```
+
+  Add it **before** the `/:id` route to avoid `"bulk"` being matched as an id param.
+}

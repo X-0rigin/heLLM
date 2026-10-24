@@ -236,7 +236,7 @@ source** for password users (see flows).
 | `user_id` | `INTEGER NOT NULL REFERENCES users ON DELETE CASCADE` | The identity this device currently acts as or is attributed to |
 | `created_at`, `last_seen_at` | `TIMESTAMPTZ` | `last_seen_at` updated on each register |
 | `user_agent`, `extension_version` | `TEXT` | From the register request |
-| `revoked_at` | `TIMESTAMPTZ` | Admin kill switch, enforced on every request via the `did` claim |
+| `revoked_at` | `TIMESTAMPTZ` | Revokes outstanding **device-bound** tokens (those carrying `did`) on the next request and refuses re-registration and claims of this `device_id`. It is not a per-user or per-machine control: a user with valid credentials can rotate the id and register afresh; `users.status = 'inactive'` is the user-level switch. No admin route sets it yet |
 | indexes | `(user_id)` | "Devices of org X" is `devices d JOIN users u ON u.id = d.user_id WHERE u.org_id = X`. There is deliberately **no `devices.org_id`**: a denormalised copy of `users.org_id` would drift on claim and org switch |
 
 **Flows**
@@ -254,8 +254,9 @@ source** for password users (see flows).
    - Present and `users.auth_kind = 'device'`, `users.status = 'active'`,
      `revoked_at IS NULL`: update `last_seen_at`/`last_login_at`, mint a token.
    - Present and `users.auth_kind = 'password'` (a claimed device): **no token.** Return
-     `401 {error:'login_required'}`; the extension shows the popup login. Possession of
-     a `device_id` must never become a password-free login for an org user.
+     `401 {error, code:'login_required'}`; the extension shows the popup login.
+     Possession of a `device_id` must never become a password-free login for an org
+     user. (Every denial body is `{error, code}`; `code` is the stable field.)
    - `revoked_at` set or `users.status <> 'active'`: `403` with a body the extension
      treats as terminal (no re-register loop).
 2. *Org employee logs in on the extension (the claim).* Popup login as today, with two
@@ -265,9 +266,10 @@ source** for password users (see flows).
    `devices.user_id` to the logged-in user in the same transaction as `last_login_at`.
    If the device is already attributed to a different password user, it is not
    re-pointed; the response tells the extension to rotate its `device_id` and register
-   afresh. The anonymous user and its personal org are left in place (its violations
-   and contexts stay there; nothing is migrated). The returned JWT is the org user's,
-   with `did` set. Policy sync now returns the org's policy.
+   afresh. The anonymous user is marked `inactive` in the same transaction (it is
+   unreachable from now on) and its personal org is left in place for the cleanup job
+   (its violations and contexts stay there; nothing is migrated). The returned JWT is
+   the org user's, with `did` set. Policy sync now returns the org's policy.
 3. *Console login.* Unchanged, except login and register both refuse
    `users.status <> 'active'`, and `requireAuth` does the membership and device checks.
 4. *Sign-out on the extension.* Clears the token **and** generates a fresh `device_id`
@@ -275,13 +277,20 @@ source** for password users (see flows).
    into flow 1 as a new anonymous device.
 5. *Token expiry.* Device tokens: `1d`, silently renewed by re-registering, for
    `auth_kind='device'` only. Password tokens: keep `7d`; renewal is the popup login.
-6. *Cleanup of orphaned personal orgs.* One transaction per org: select `organisations`
-   with `kind='personal'` whose every member is an `auth_kind='device'` user with no
-   `devices` row attributed to it; `DELETE FROM users` for those members (cascades
-   memberships, user_groups, conversations, messages; contexts/transfers `user_id`
-   → NULL; audit `user_id` → NULL), `DELETE FROM rules WHERE org_id = $1 AND scope='user'`
-   (`rules.scope_id` has no FK), then `DELETE FROM organisations`. Deleting the org
-   first is blocked by `users.org_id ON DELETE RESTRICT`, by design.
+6. *Cleanup of orphaned personal orgs* (`npm run cleanup-personal-orgs`, shipped with
+   024; run it on a schedule). A personal org is reclaimed when every member is an
+   `auth_kind='device'` user that is inactive (claimed away) or whose devices are all
+   gone, re-pointed, revoked, or unseen for `PERSONAL_ORG_RETENTION_DAYS` (default 30),
+   so never-claimed spam registrations age out and a live install is kept. Per org,
+   one transaction: `DELETE FROM rules WHERE org_id = $1 AND scope='user'`
+   (`rules.scope_id` has no FK), `DELETE FROM users` for the members (cascades
+   memberships, devices, user_groups, conversations, messages; contexts/transfers and
+   audit `user_id` → NULL), then `DELETE FROM organisations` (cascades the rest).
+   Deleting the org first is blocked by `users.org_id ON DELETE RESTRICT`, by design.
+   Register is unauthenticated and each new `device_id` provisions a whole tenant, so
+   first-sighting provisioning is also capped globally at `PERSONAL_ORG_HOURLY_CAP`
+   (default 300) new personal orgs per hour (`503 provisioning_paused`); known devices
+   still renew. Every org-level metric must filter `kind = 'team'`.
 
 **Merged extension contract** (the backend above depends on it)
 
@@ -291,11 +300,11 @@ source** for password users (see flows).
 - `401` with a device token ⇒ re-register. `401` with a password token or
   `login_required` ⇒ clear token, show popup login. `403` with an identity error code
   (`membership_revoked`, `user_inactive`, `device_revoked`) ⇒ clear the token, keep
-  the last-known-good policy enforcing, prompt login, stop reporting. Today's extension treats every `403` as a transient failed
-  sync and keeps the token, so **an extension release that understands these codes must
-  be the installed majority before the backend starts returning them**; until then the
-  backend returns `401` for identity failures to older extension versions
-  (distinguished by the `extension_version` sent at register/login).
+  the last-known-good policy enforcing, prompt login, stop reporting. Today's
+  extension treats every `403` as a transient failed sync and keeps the token, so the
+  backend returns **`401` for identity failures to everyone** until the operator sets
+  `AUTH_IDENTITY_DENIAL_403=true`, after which it returns `403` to everyone. There is
+  no per-version logic; flip the switch only when 2.2.0+ is the installed majority.
 - Bearer's client code is wired to a hard-coded `API_BASE`; on port it must use this
   repo's esbuild `__API_BASE__` define.
 
@@ -331,8 +340,11 @@ SELECT m.role, u.status, u.auth_kind, u.email, o.kind AS org_kind, o.plan,
  WHERE m.user_id = $user_id AND m.org_id = $org_id
 ```
 
-No row, `u.status <> 'active'`, or `d.revoked_at IS NOT NULL` ⇒ `403` with the
-identity error codes above. The middleware always sets
+No row, `u.status <> 'active'`, or `d.revoked_at IS NOT NULL` ⇒ identity failure
+with the error codes above. **Status is `401` by default** and becomes `403` only
+when `AUTH_IDENTITY_DENIAL_403=true` is set. Flipping it is blocked on extension
+2.2.0 being the installed majority: earlier extensions clear their token only on
+`401` and treat `403` as a transient failed sync. The middleware always sets
 `req.user = { id, org_id, email, role, auth_kind, org_kind, status, did }` from this
 query, so every existing route keeps reading `req.user.id` and `req.user.org_id`. Role
 comes from the query, not the token, so a role change, deactivation or device
@@ -491,13 +503,13 @@ Rules for every file, because of how `run.js` behaves:
 |---|---|---|
 | 020 | `020_organisations_kind_plan.sql` | `UPDATE organisations SET plan='trial' WHERE plan IS NULL OR plan NOT IN (…)`; then `plan NOT NULL` + guarded CHECK (`trial,free,team,business,enterprise`); add `kind` (`team`/`personal`, default `team`, guarded CHECK); `signup_source` stays unconstrained, `device` becomes a documented value |
 | 021 | `021_remove_011_fixture_accounts.sql` | *(shipped 2026-10-24)* Delete the three fixture users seeded by 011 (`alice|bob|carol@acme.com`, matched on exact address, never by domain) and their violations, user-scoped rules and group memberships; idempotent |
-| 022 | `022_memberships.sql` | Create `memberships` (`SERIAL` id, integer FKs `ON DELETE CASCADE`, role guarded CHECK `owner/admin/manager/employee`, `UNIQUE (user_id, org_id)`, both indexes); run the backfill SQL in 3.4 (total `CASE`, never aborts) |
-| 023 | `023_users_identity.sql` | Add `users.auth_kind`; drop `NOT NULL` on `users.password`; guarded `auth_kind`/`password` CHECK; `ALTER COLUMN role SET DEFAULT 'employee'`; `DROP CONSTRAINT IF EXISTS users_org_id_fkey` then guarded re-add with `ON DELETE RESTRICT` |
-| 024 | `024_devices.sql` | Create `devices` as specified in 3.2 (no `org_id`), with its index |
-| 025 | `025_audit_logs.sql` | Create `audit_logs` with `SERIAL` id, `org_id INTEGER NOT NULL ON DELETE CASCADE` (tenant-less events go to the application log, not this table), `user_id INTEGER ON DELETE SET NULL`, `resource_id TEXT` (mixed integer/uuid resources), `details JSONB`, `ip_address INET`, `user_agent`, both indexes |
-| 026 | `026_contexts.sql` | Create `contexts` with `UUID id DEFAULT gen_random_uuid()` (built in on PG 13+; Railway provisions 15/16; ids are handed to the extension and should not be enumerable), `org_id INTEGER NOT NULL ON DELETE CASCADE`, `user_id INTEGER NULL ON DELETE SET NULL` (the row survives its author; the cleanup job in 3.2 deletes users), `source_platform` CHECK, `raw_content JSONB NOT NULL`, `processed_content JSONB`, both indexes |
-| 027 | `027_transfers.sql` | Create `transfers` with `UUID id DEFAULT gen_random_uuid()`, `org_id INTEGER NOT NULL ON DELETE CASCADE`, `user_id INTEGER NULL ON DELETE SET NULL`, `context_id UUID NOT NULL ON DELETE CASCADE`, `status` CHECK default `pending`, `error_message`, both indexes |
-| 028 | `028_users_drop_role.sql` | **Ships only after the cutover commit below.** Starts with a data guard: `DO $$ … IF EXISTS (SELECT 1 FROM users u LEFT JOIN memberships m ON m.user_id = u.id AND m.org_id = u.org_id WHERE m.user_id IS NULL) THEN RAISE EXCEPTION … END IF …$$` (the same SELECT is run against production and must return zero rows before pushing, because a `RAISE` here crash-loops); then `ALTER TABLE users DROP COLUMN IF EXISTS role` |
+| 022 | `022_memberships.sql` | *(shipped 2026-10-24)* Create `memberships` (`SERIAL` id, integer FKs `ON DELETE CASCADE`, role guarded CHECK `owner/admin/manager/employee`, `UNIQUE (user_id, org_id)`, both indexes); run the backfill SQL in 3.4 (total `CASE`, never aborts) |
+| 023 | `023_users_identity.sql` | *(shipped 2026-10-24)* Add `users.auth_kind`; drop `NOT NULL` on `users.password`; guarded `auth_kind`/`password` CHECK; `ALTER COLUMN role SET DEFAULT 'employee'`; `DROP CONSTRAINT IF EXISTS users_org_id_fkey` then guarded re-add with `ON DELETE RESTRICT` |
+| 024 | `024_devices.sql` | *(shipped 2026-10-24)* Create `devices` as specified in 3.2 (no `org_id`), with its index |
+| 025 | `025_audit_logs.sql` | *(shipped 2026-10-24)* Create `audit_logs` with `SERIAL` id, `org_id INTEGER NOT NULL ON DELETE CASCADE` (tenant-less events go to the application log, not this table), `user_id INTEGER ON DELETE SET NULL`, `resource_id TEXT` (mixed integer/uuid resources), `details JSONB`, `ip_address INET`, `user_agent`, both indexes |
+| 026 | `026_contexts.sql` | *(shipped 2026-10-24)* Create `contexts` with `UUID id DEFAULT gen_random_uuid()` (built in on PG 13+; Railway provisions 15/16; ids are handed to the extension and should not be enumerable), `org_id INTEGER NOT NULL ON DELETE CASCADE`, `user_id INTEGER NULL ON DELETE SET NULL` (the row survives its author; the cleanup job in 3.2 deletes users), `source_platform` CHECK, `raw_content JSONB NOT NULL`, `processed_content JSONB`, both indexes |
+| 027 | `027_transfers.sql` | *(shipped 2026-10-24)* Create `transfers` with `UUID id DEFAULT gen_random_uuid()`, `org_id INTEGER NOT NULL ON DELETE CASCADE`, `user_id INTEGER NULL ON DELETE SET NULL`, `context_id UUID NOT NULL ON DELETE CASCADE`, `status` CHECK default `pending`, `error_message`, both indexes |
+| 028 | `028_users_drop_role.sql` | **Ships only after the cutover commit below.** Starts with a data guard: `DO $$ … IF EXISTS (SELECT 1 FROM users u LEFT JOIN memberships m ON m.user_id = u.id AND m.org_id = u.org_id WHERE m.user_id IS NULL) THEN RAISE EXCEPTION … END IF …$$` (the same SELECT is run against production and must return zero rows before pushing, because a `RAISE` here crash-loops); then `ALTER TABLE users DROP COLUMN IF EXISTS role`. Before the guard it re-runs the 022 backfill (`INSERT … ON CONFLICT DO NOTHING`) so users created by the old container during the Railway overlap window get their membership instead of tripping the guard. **Written but not committed** (untracked `028_users_drop_role.sql`): it is *armed* only when the session sets `hellm.ship_028 = 'on'`, so an accidental local `npm run migrate` fails loudly instead of dropping the column while every writer still mirrors it. Ships as its own PR after a week of memberships in production, together with the code that stops writing `users.role` and removes the arming check. Post-deploy check for 022: `SELECT count(*) FROM users u LEFT JOIN memberships m ON m.user_id = u.id AND m.org_id = u.org_id WHERE m.user_id IS NULL` must be 0 |
 
 **Done in the pre-port hardening commit** (2026-10-24, with migration 020):
 `db.withTransaction(fn)`; `seedOrg(orgId, { orgName, client })` takes the transaction
@@ -508,20 +520,49 @@ non-admin without `ADMIN_PROMOTE=1`); `/api/health` pings the DB (rate limited);
 2.2.0 signs out on any 401/403 from the backend. Migration 019 was also made safe on an
 empty database (it deletes the fixture rows instead of adopting them).
 
-**The cutover commit** (code, between 027 and 028; one commit because its parts cannot
-be live without each other):
+**Shipped across the per-migration commits 022–027** (2026-10-24). Each commit left
+main deployable: the chain migrates a database that already ran 001–021, and the
+old middleware's tokens keep working. Where the implementation deviates from the
+text above, the implementation is the reference:
 
-- The audit writer takes the transaction client (`seedOrg` already does).
-- `POST /api/devices/register` with its rate limiter, the claim step in
-  `/api/auth/login`, and signup/invite moved onto `withTransaction`, each inserting
-  the membership row alongside the user. `users.role` keeps being written (mirrored)
-  until 028.
-- `requireAuth` membership + device check with the compatibility rules in 3.2;
-  `requireRole` with the `org_kind`/`auth_kind` denial; login and register refusing
-  `status <> 'active'`. Auth-middleware denials carry a stable `code` so clients can
-  tell them from route-level errors.
-- `/api/contexts` mounted with its own body limit; a startup `SELECT 1` probe.
-- Dashboard: role picker gains `owner` (display only).
+- `users.role` is still written (mirrored) by every writer until 028; `requireAuth`
+  falls back to it when no membership row exists. Device identities get mirror
+  value `employee`, never `admin`, so the fallback can never admit them.
+- Boot checks (placeholder `JWT_SECRET` refused, short one warned, `SELECT 1`
+  probe) and the startup probe shipped with 022, not in a separate cutover.
+- Claim proof: the presented token is checked for **signature only**
+  (`verifyTokenSignatureOnly`), so an expired device token still proves possession;
+  it never authorises anything by itself. A claim is audited only when the holder
+  actually changes.
+- Device tokens carry `did`; `requireAuth` refuses a `did` token once the device is
+  re-pointed (code `login_required`), gone, or revoked (`device_revoked`), so
+  revocation is immediate. There is no admin route to set `revoked_at` yet; it is a
+  database operation until the console gains a devices page.
+- `/api/devices/register` limiter is 30 per IP per hour. The audit writer joins the
+  caller's transaction when given a client and is best-effort otherwise.
+- `GET /api/contexts` (org-wide transcripts) is admin-gated, the stricter of the two
+  options offered in §4; `GET /api/contexts/:id` returns a member's **own** rows and,
+  for admins, any row in the org (404 otherwise). `/api/contexts` is mounted as
+  `requireAuth, express.json({limit: '2mb'})`, so anonymous callers never reach the
+  large parser, and a transcript is bounded (≤ 1000 turns, ≤ 1 MB of content, ≤ 16 KB
+  metadata) with a per-identity limiter on captures and transfers. The list cursor
+  is each row's `cursor` (microsecond UTC), not `created_at`. Body-parser errors are
+  `413`/`400` instead of `500`.
+- The JWT `role` claim carries the `users.role` mirror value (`owner` → `admin`,
+  device identities → `employee`) so a rolled-back deploy, whose middleware trusts the
+  claim, neither breaks owners nor admits device identities. Current middleware reads
+  the role from the database.
+- The organisation owner cannot be demoted or deactivated through the users routes
+  (`409 owner_protected`); no route grants `owner`, so an ownership-transfer action is
+  a follow-up.
+- Boot checks live in `services/boot.js` and are unit-tested; `server.js` only
+  reacts to their results.
+- The dashboard shows `owner` as a badge and filter only; it is not assignable.
+- `membership_revoked` is returned when the token names an org the user neither
+  has a membership in nor has as active org; a token for the active org with no
+  membership row falls back to `users.role` (pre-backfill compatibility).
+- Not done here: the extension work in **Extension release** below, and the
+  `code`-based sign-out in the extension (2.2.0 signs out on any 401/403).
 
 **Extension release** (precedes the backend returning `403` identity codes): device id,
 `ensureRegistered`, the 401/403 rules in 3.2 (2.2.0 already signs out on any 401/403;
@@ -539,11 +580,11 @@ Facts only, recorded here because the plan above has to account for them.
    `ON CONFLICT (admin_email)` with no such constraint. Both now create the
    organisation and admin in one transaction.
 2. `users.org_id` is `NOT NULL` with `ON DELETE SET NULL` (migration 017 then 019).
-3. `users.role` has DB default `'admin'` and no CHECK; every code path sets it
-   explicitly, but a raw insert that forgets gets the highest role.
-4. *(partly resolved 2026-10-24)* `/api/health` now pings the DB and returns 503 when
-   it fails; `/health` stays static for the liveness probe. There is still no startup
-   DB probe or env validation.
+3. *(resolved by 023)* `users.role` had DB default `'admin'` and no CHECK; the default
+   is now `'employee'` and the column goes away in 028.
+4. *(resolved 2026-10-24)* `/api/health` pings the DB and returns 503 when it fails;
+   `/health` stays static for the liveness probe; boot refuses a missing/placeholder
+   `JWT_SECRET` and probes the database before listening (`services/boot.js`).
 5. Bearer's register does three inserts plus the audit write without a transaction;
    a crash after the user insert leaves a user with no org, which the route then
    reports as `500 device_user_has_no_membership`. The port must use one transaction.
@@ -552,8 +593,8 @@ Facts only, recorded here because the plan above has to account for them.
 7. Bearer's `transfers.status` defaults to `pending` in the DB and `success` in the API.
 8. Bearer's `contexts.user_id` and `transfers.user_id` are nullable in DDL but every
    writer sets them; the merged DDL keeps them nullable with `ON DELETE SET NULL`.
-9. heLLM login never checks `users.status`; soft-deleted (`inactive`) users can still
-   log in and mint tokens today.
+9. *(resolved by 022)* login refuses `users.status <> 'active'` and `requireAuth`
+   denies inactive users on every request.
 10. `PATCH /api/users/:id` changes `role` without touching `can_access_console`, so the
     two can disagree on existing rows.
 11. *(resolved in extension 2.2.0, pending store rollout)* Extensions before 2.2.0

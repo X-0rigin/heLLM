@@ -19,6 +19,7 @@ const searchRoutes     = require('./routes/search');
 const contactRoutes    = require('./routes/contact');
 const devicesRoutes    = require('./routes/devices');
 const contextsRoutes   = require('./routes/contexts');
+const transfersRoutes  = require('./routes/transfers');
 const { seedOrg }      = require('./services/seedOrg');
 const { emailProblem } = require('./services/validation');
 const { requireAuth }  = require('./middleware/auth');
@@ -202,6 +203,7 @@ app.post('/api/setup', setupLimiter, async (req, res) => {
 app.use('/api/auth',       authRoutes);
 app.use('/api/devices',    devicesRoutes);
 app.use(CONTEXTS_PATH,     requireAuth, express.json({ limit: '2mb' }), contextsRoutes);
+app.use('/api/transfers',  transfersRoutes);
 app.use('/api/policy',     policyRoutes);
 app.use('/api/violations', violationsRoutes);
 app.use('/api/rules',      rulesRoutes);

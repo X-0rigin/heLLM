@@ -24,7 +24,7 @@ process.env.NODE_ENV      = 'test';
 const db = require('../src/db');
 
 const TENANT_TABLES = [
-  'audit_logs', 'contexts', 'messages', 'conversations', 'user_groups', 'groups', 'violations',
+  'audit_logs', 'transfers', 'contexts', 'messages', 'conversations', 'user_groups', 'groups', 'violations',
   'rules', 'llms', 'settings', 'devices', 'memberships', 'users', 'organisations',
 ];
 

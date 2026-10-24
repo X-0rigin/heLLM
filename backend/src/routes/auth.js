@@ -8,6 +8,7 @@ const { sendPasswordResetEmail, sendWelcomeEmail } = require('../services/email'
 const { seedOrg } = require('../services/seedOrg');
 const { signToken, verifyTokenSignatureOnly } = require('../services/tokens');
 const { emailProblem } = require('../services/validation');
+const { logEvent } = require('../services/audit');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -245,6 +246,14 @@ router.post('/login', loginLimiter, async (req, res) => {
         // login_required for this device); mark it inactive so it stops counting
         // as an active member and the cleanup job can reclaim its workspace.
         await client.query(`UPDATE users SET status = 'inactive' WHERE id = $1 AND auth_kind = 'device'`, [d.user_id]);
+      }
+      if (d.user_id !== user.id) {
+        await logEvent({
+          client, req,
+          orgId: user.org_id, userId: user.id,
+          eventType: 'device.claimed', resourceType: 'device', resourceId: d.id,
+          details: { device_row_id: d.id, from_user_id: d.user_id },
+        });
       }
       return { did: d.id, claimed: true, rotate: false };
     });

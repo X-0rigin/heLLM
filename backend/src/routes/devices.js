@@ -23,6 +23,7 @@ const rateLimit = require('express-rate-limit');
 const db        = require('../db');
 const { seedOrg }   = require('../services/seedOrg');
 const { signToken } = require('../services/tokens');
+const { logEvent }  = require('../services/audit');
 const { ANONYMOUS_EMAIL_DOMAIN } = require('../services/validation');
 
 const router = express.Router();
@@ -156,6 +157,13 @@ router.post('/register', registerLimiter, async (req, res) => {
       );
 
       await seedOrg(org.id, { orgName: org.name, client });
+
+      await logEvent({
+        client, req,
+        orgId: org.id, userId: user.id,
+        eventType: 'device.registered', resourceType: 'device', resourceId: device.id,
+        details: { device_row_id: device.id, extension_version: extension_version ?? null },
+      });
 
       return {
         status: 200,

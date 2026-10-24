@@ -17,6 +17,7 @@ const usersRoutes      = require('./routes/users');
 const groupsRoutes     = require('./routes/groups');
 const searchRoutes     = require('./routes/search');
 const contactRoutes    = require('./routes/contact');
+const devicesRoutes    = require('./routes/devices');
 const { seedOrg }      = require('./services/seedOrg');
 const { emailProblem } = require('./services/validation');
 
@@ -192,6 +193,7 @@ app.post('/api/setup', setupLimiter, async (req, res) => {
 });
 
 app.use('/api/auth',       authRoutes);
+app.use('/api/devices',    devicesRoutes);
 app.use('/api/policy',     policyRoutes);
 app.use('/api/violations', violationsRoutes);
 app.use('/api/rules',      rulesRoutes);

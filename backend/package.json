@@ -8,7 +8,8 @@
     "dev": "nodemon src/server.js",
     "migrate": "node src/migrations/run.js",
     "create-admin": "node scripts/create-admin.js",
-    "test": "node --test --test-concurrency=1 \"test/**/*.test.js\""
+    "test": "node --test --test-concurrency=1 \"test/**/*.test.js\"",
+    "cleanup-personal-orgs": "node scripts/cleanup-personal-orgs.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

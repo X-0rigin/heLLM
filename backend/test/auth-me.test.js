@@ -53,6 +53,18 @@ test('PATCH /api/auth/me with the right current password updates it', async () =
   assert.equal(await bcrypt.compare('another-password', rows[0].password), true);
 });
 
+test('PATCH /api/auth/me refuses a password change for a device identity', async () => {
+  const { rows: [org] } = await db.query(`SELECT id FROM organisations LIMIT 1`);
+  const { rows: [dev] } = await db.query(
+    `INSERT INTO users (email, org_id, auth_kind, role) VALUES ('device-me@anonymous.hellm.invalid', $1, 'device', 'employee') RETURNING id`, [org.id]
+  );
+  await db.query(`INSERT INTO memberships (user_id, org_id, role) VALUES ($1, $2, 'owner')`, [dev.id, org.id]);
+  const { signToken } = require('../src/services/tokens');
+  const devTok = signToken({ userId: dev.id, email: 'device-me@anonymous.hellm.invalid', orgId: org.id, role: 'owner', authKind: 'device' });
+  const res = await patchMe({ current_password: 'x', new_password: 'another-password' }, `Bearer ${devTok}`);
+  assert.equal(res.status, 400);
+});
+
 test('PATCH /api/auth/me with an invalid token is still 401', async () => {
   const res = await patchMe({ name: 'x' }, 'Bearer not-a-token');
   assert.equal(res.status, 401);

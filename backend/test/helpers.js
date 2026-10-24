@@ -25,7 +25,7 @@ const db = require('../src/db');
 
 const TENANT_TABLES = [
   'messages', 'conversations', 'user_groups', 'groups', 'violations',
-  'rules', 'llms', 'settings', 'memberships', 'users', 'organisations',
+  'rules', 'llms', 'settings', 'devices', 'memberships', 'users', 'organisations',
 ];
 
 async function resetDb() {

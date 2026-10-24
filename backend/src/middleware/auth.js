@@ -27,10 +27,14 @@ const IDENTITY_SQL = `
          m.role      AS membership_role,
          o.id        AS org_id,
          o.kind      AS org_kind,
-         o.plan      AS org_plan
+         o.plan      AS org_plan,
+         d.id        AS device_row_id,
+         d.user_id   AS device_user_id,
+         d.revoked_at AS device_revoked_at
     FROM users u
     LEFT JOIN organisations o ON o.id = COALESCE($2::int, u.org_id)
     LEFT JOIN memberships   m ON m.user_id = u.id AND m.org_id = o.id
+    LEFT JOIN devices       d ON d.id = $3::int
    WHERE u.id = $1`;
 
 async function requireAuth(req, res, next) {
@@ -52,10 +56,11 @@ async function requireAuth(req, res, next) {
     return deny(res, 401, 'token_invalid', 'Invalid or expired token');
   }
   const tokenOrgId = Number.isInteger(payload.org_id) ? payload.org_id : null;
+  const did        = Number.isInteger(payload.did) ? payload.did : null;
 
   let row;
   try {
-    ({ rows: [row] } = await db.query(IDENTITY_SQL, [userId, tokenOrgId]));
+    ({ rows: [row] } = await db.query(IDENTITY_SQL, [userId, tokenOrgId, did]));
   } catch (err) {
     console.error('[auth] identity lookup failed:', err.message);
     return res.status(500).json({ error: 'Internal server error' });
@@ -74,6 +79,16 @@ async function requireAuth(req, res, next) {
   if (tokenOrgId !== null && row.org_id === null) {
     return deny(res, identityDenialStatus(), 'membership_revoked', 'This organisation no longer exists');
   }
+  // Device-bound tokens: the device must still exist, still be attributed to this
+  // user (a claim re-points it, killing the anonymous token), and not be revoked.
+  if (did !== null) {
+    if (!row.device_row_id || row.device_user_id !== row.id) {
+      return deny(res, identityDenialStatus(), 'login_required', 'Sign in to continue');
+    }
+    if (row.device_revoked_at) {
+      return deny(res, identityDenialStatus(), 'device_revoked', 'This device has been revoked');
+    }
+  }
 
   req.user = {
     id:                 row.id,
@@ -88,7 +103,7 @@ async function requireAuth(req, res, next) {
     plan:               row.org_plan ?? null,
     can_access_console: !!row.can_access_console,
     auth_kind:          row.auth_kind,
-    did:                null,
+    did,
   };
   next();
 }

@@ -54,4 +54,11 @@ function verifyToken(token) {
   return jwt.verify(token, process.env.JWT_SECRET);
 }
 
-module.exports = { signToken, verifyToken, DEVICE_TOKEN_TTL };
+// Signature check only. Used where a token proves POSSESSION rather than grants
+// access (the device claim): an expired device token still shows the caller holds
+// that device's storage, and it is never used to authorise anything by itself.
+function verifyTokenSignatureOnly(token) {
+  return jwt.verify(token, process.env.JWT_SECRET, { ignoreExpiration: true });
+}
+
+module.exports = { signToken, verifyToken, verifyTokenSignatureOnly, DEVICE_TOKEN_TTL };

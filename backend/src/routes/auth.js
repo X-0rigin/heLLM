@@ -6,8 +6,10 @@ const db        = require('../db');
 const { requireAuth } = require('../middleware/auth');
 const { sendPasswordResetEmail, sendWelcomeEmail } = require('../services/email');
 const { seedOrg } = require('../services/seedOrg');
-const { signToken } = require('../services/tokens');
+const { signToken, verifyTokenSignatureOnly } = require('../services/tokens');
 const { emailProblem } = require('../services/validation');
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const router = express.Router();
 
@@ -43,9 +45,6 @@ router.post('/signup', signupLimiter, async (req, res) => {
   }
   if (name.length > 255 || company.length > 255) {
     return res.status(400).json({ error: 'Name or company too long' });
-  }
-  if (email.length > 254) {
-    return res.status(400).json({ error: 'Email too long' });
   }
   if (password.length < 8) {
     return res.status(400).json({ error: 'Password must be at least 8 characters' });
@@ -138,10 +137,34 @@ router.post('/signup', signupLimiter, async (req, res) => {
 router.post('/login', loginLimiter, async (req, res) => {
   console.log('[auth] Login attempt:', req.body?.email);
 
-  const { email, password, source } = req.body;
+  const { email, password, source, device_id } = req.body;
 
   if (!email || !password || typeof email !== 'string' || typeof password !== 'string') {
     return res.status(400).json({ error: 'email and password are required' });
+  }
+
+  // ── Optional claim step (docs/SCHEMA-MAPPING.md §3.2 flow 2) ────────────────
+  // The extension sends its device_id plus `Authorization: Bearer <current token>`
+  // as proof that it holds the device. Checked before the password so a request
+  // that cannot possibly claim is rejected without touching credentials.
+  let claim = null;
+  if (device_id !== undefined) {
+    if (typeof device_id !== 'string' || !UUID_RE.test(device_id)) {
+      return res.status(400).json({ error: 'device_id must be a UUID', code: 'invalid_device_id' });
+    }
+    const header = req.headers.authorization || '';
+    let proof = null;
+    if (header.startsWith('Bearer ')) {
+      try { proof = verifyTokenSignatureOnly(header.slice(7)); } catch { proof = null; }
+    }
+    const proofSub = proof ? Number(proof.sub ?? proof.id) : NaN;
+    if (!Number.isInteger(proofSub)) {
+      return res.status(400).json({
+        error: 'The current device token is required to claim a device',
+        code: 'device_token_required',
+      });
+    }
+    claim = { deviceId: device_id, proofSub };
   }
 
   // Basic length guard — real emails/passwords won't exceed these
@@ -187,8 +210,48 @@ router.post('/login', loginLimiter, async (req, res) => {
       });
     }
 
-    // Update last login
-    await db.query('UPDATE users SET last_login_at = NOW() WHERE id = $1', [user.id]);
+    // last_login_at and the device claim commit together.
+    const outcome = await db.withTransaction(async (client) => {
+      await client.query('UPDATE users SET last_login_at = NOW() WHERE id = $1', [user.id]);
+      if (!claim) return { did: null };
+
+      const { rows: [d] } = await client.query(
+        `SELECT d.id, d.user_id, d.revoked_at, holder.auth_kind AS holder_kind
+           FROM devices d
+           JOIN users holder ON holder.id = d.user_id
+          WHERE d.device_id = $1
+          FOR UPDATE OF d`,
+        [claim.deviceId]
+      );
+      if (!d) {
+        return { error: { status: 404, code: 'device_not_found', message: 'Unknown device' } };
+      }
+      if (d.revoked_at) {
+        return { error: { status: 403, code: 'device_revoked', message: 'This device has been revoked' } };
+      }
+      // Proof of possession: the presented token must belong to the identity the
+      // device is currently attributed to.
+      if (d.user_id !== claim.proofSub) {
+        return { error: { status: 403, code: 'device_not_held', message: 'The presented token does not hold this device' } };
+      }
+      // Already attributed to a different password user: never re-point. The
+      // extension rotates its device_id and registers afresh.
+      if (d.holder_kind === 'password' && d.user_id !== user.id) {
+        return { did: null, claimed: false, rotate: true };
+      }
+      await client.query('UPDATE devices SET user_id = $1, last_seen_at = NOW() WHERE id = $2', [user.id, d.id]);
+      if (d.holder_kind === 'device') {
+        // The anonymous identity is unreachable from now on (register answers
+        // login_required for this device); mark it inactive so it stops counting
+        // as an active member and the cleanup job can reclaim its workspace.
+        await client.query(`UPDATE users SET status = 'inactive' WHERE id = $1 AND auth_kind = 'device'`, [d.user_id]);
+      }
+      return { did: d.id, claimed: true, rotate: false };
+    });
+
+    if (outcome.error) {
+      return res.status(outcome.error.status).json({ error: outcome.error.message, code: outcome.error.code });
+    }
 
     const token = signToken({
       userId:           user.id,
@@ -196,9 +259,12 @@ router.post('/login', loginLimiter, async (req, res) => {
       orgId:            user.org_id ?? null,
       role:             user.membership_role ?? user.role,   // users.role fallback until 028
       canAccessConsole: !!user.can_access_console,
+      deviceRowId:      outcome.did,
     });
 
-    res.json({ token });
+    const response = { token };
+    if (claim) response.device = { claimed: !!outcome.claimed, rotate_device_id: !!outcome.rotate };
+    res.json(response);
   } catch (err) {
     console.error('[auth] Login error:', err.message);
     console.error('[auth] Stack:', err.stack);
@@ -265,6 +331,9 @@ router.patch('/me', requireAuth, async (req, res) => {
   }
 
   if (new_password) {
+    if (req.user.auth_kind === 'device') {
+      return res.status(400).json({ error: 'A device identity has no password' });
+    }
     if (!current_password) return res.status(400).json({ error: 'current_password is required to set a new password' });
     if (typeof new_password !== 'string' || new_password.length < 6) {
       return res.status(400).json({ error: 'new_password must be at least 6 characters' });

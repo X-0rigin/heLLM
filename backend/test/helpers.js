@@ -25,10 +25,13 @@ const db = require('../src/db');
 
 const TENANT_TABLES = [
   'messages', 'conversations', 'user_groups', 'groups', 'violations',
-  'rules', 'llms', 'settings', 'users', 'organisations',
+  'rules', 'llms', 'settings', 'memberships', 'users', 'organisations',
 ];
 
 async function resetDb() {
+  // Two tests rename `settings` to force a seed failure; if a run was killed
+  // in between, repair before truncating so one crash cannot poison the suite.
+  await db.query(`ALTER TABLE IF EXISTS settings_broken RENAME TO settings`);
   await db.query(`TRUNCATE ${TENANT_TABLES.join(', ')} RESTART IDENTITY CASCADE`);
 }
 

@@ -8,6 +8,7 @@ import { llmFromUrl, relativeTime, getFriendlyKeyword, SeverityDot, LLMIcon } fr
 // ── Constants ──────────────────────────────────────────────────────────────────
 
 const ROLE_META = {
+  owner:    { label: 'Owner',    bg: 'rgba(168,85,247,0.1)',  color: '#a855f7', border: 'rgba(168,85,247,0.25)'  },
   admin:    { label: 'Admin',    bg: 'rgba(22,163,74,0.1)',   color: '#16a34a', border: 'rgba(22,163,74,0.25)'   },
   manager:  { label: 'Manager', bg: 'rgba(37,99,235,0.1)',   color: '#2563eb', border: 'rgba(37,99,235,0.25)'   },
   employee: { label: 'Employee',bg: 'rgba(107,114,128,0.1)', color: '#6b7280', border: 'rgba(107,114,128,0.25)' },

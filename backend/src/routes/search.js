@@ -21,12 +21,13 @@ router.get('/', requireAuth, requireRole('admin'), async (req, res) => {
       // Users — match name or email (within caller's org)
       db.query(`
         SELECT
-          id, name, email, role, status, created_at,
+          u.id, u.name, u.email, COALESCE(m.role, u.role) AS role, u.status, u.created_at,
           (SELECT COUNT(*)::int FROM unnest($1::text[]) p
-           WHERE name  ILIKE p OR email ILIKE p) AS score
-        FROM users
-        WHERE org_id = $2
-          AND (name ILIKE ANY($1::text[]) OR email ILIKE ANY($1::text[]))
+           WHERE u.name  ILIKE p OR u.email ILIKE p) AS score
+        FROM users u
+        LEFT JOIN memberships m ON m.user_id = u.id AND m.org_id = u.org_id
+        WHERE u.org_id = $2
+          AND (u.name ILIKE ANY($1::text[]) OR u.email ILIKE ANY($1::text[]))
         ORDER BY score DESC, name ASC
         LIMIT 8
       `, [patterns, orgId]),

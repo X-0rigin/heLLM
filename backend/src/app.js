@@ -166,6 +166,11 @@ app.post('/api/setup', setupLimiter, async (req, res) => {
         [cleanEmail, hash, orgId]
       );
 
+      await client.query(
+        `INSERT INTO memberships (user_id, org_id, role) VALUES ($1, $2, 'owner')`,
+        [userRes.rows[0].id, orgId]
+      );
+
       await seedOrg(orgId, { orgName, client });
       return { orgId, userId: userRes.rows[0].id };
     });

@@ -43,6 +43,8 @@ test('bootstraps organisation, admin and default policy in one transaction', asy
   assert.equal(users[0].role, 'admin');
   assert.equal(users[0].can_access_console, true);
   const orgId = users[0].org_id;
+  const { rows: ms } = await db.query(`SELECT role FROM memberships WHERE user_id = $1 AND org_id = $2`, [users[0].id, orgId]);
+  assert.equal(ms[0]?.role, 'owner');
   const { rows: orgs } = await db.query(`SELECT * FROM organisations WHERE id = $1`, [orgId]);
   assert.equal(orgs[0].name, 'Boot Org');
   assert.equal(orgs[0].admin_email, 'boot@example.com');
@@ -66,6 +68,9 @@ test('re-keys an existing admin, revokes reset tokens, creates no new organisati
   assert.equal(rows[0].password_reset_token, null);
   assert.equal(rows[0].password_reset_expires, null);
   assert.equal(await count('organisations'), orgsBefore);
+  // re-key never demotes an owner
+  const { rows: ms } = await db.query(`SELECT role FROM memberships WHERE user_id = $1`, [rows[0].id]);
+  assert.equal(ms[0].role, 'owner');
 });
 
 test('refuses to promote an existing non-admin unless ADMIN_PROMOTE=1', async () => {
@@ -84,7 +89,9 @@ test('refuses to promote an existing non-admin unless ADMIN_PROMOTE=1', async ()
 
   const promoted = await runScript({ ADMIN_EMAIL: 'emp@example.com', ADMIN_PASSWORD: 'whatever-123', ADMIN_PROMOTE: '1' });
   assert.equal(promoted.code, 0, promoted.stderr);
-  emp = (await db.query(`SELECT role, can_access_console FROM users WHERE email = 'emp@example.com'`)).rows[0];
+  emp = (await db.query(`SELECT id, role, can_access_console FROM users WHERE email = 'emp@example.com'`)).rows[0];
   assert.equal(emp.role, 'admin');
   assert.equal(emp.can_access_console, true);
+  const { rows: ms2 } = await db.query(`SELECT role FROM memberships WHERE user_id = $1`, [emp.id]);
+  assert.equal(ms2[0].role, 'admin');
 });

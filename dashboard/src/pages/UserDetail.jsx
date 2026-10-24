@@ -18,6 +18,7 @@ import { LLM_COLORS } from '../lib/colors'
 // ── Constants ──────────────────────────────────────────────────────────────────
 
 const ROLE_META = {
+  owner:    { label: 'Owner',    bg: 'rgba(168,85,247,0.1)',  color: '#a855f7', border: 'rgba(168,85,247,0.25)',  avatar: '#a855f7' },
   admin:    { label: 'Admin',    bg: 'rgba(22,163,74,0.1)',   color: '#16a34a', border: 'rgba(22,163,74,0.25)',   avatar: '#16a34a' },
   manager:  { label: 'Manager', bg: 'rgba(37,99,235,0.1)',   color: '#2563eb', border: 'rgba(37,99,235,0.25)',   avatar: '#2563eb' },
   employee: { label: 'Employee',bg: 'rgba(107,114,128,0.1)', color: '#6b7280', border: 'rgba(107,114,128,0.25)', avatar: '#6b7280' },
@@ -90,7 +91,7 @@ function EditUserModal({ user, onSave, onClose }) {
         <div>
           <label className="field-label">Role</label>
           <div className="flex gap-1 p-1 rounded-lg" style={{ background: 'var(--bg-input)', border: '1px solid var(--border-input)', width: 'fit-content' }}>
-            {Object.entries(ROLE_META).map(([r, meta]) => (
+            {Object.entries(ROLE_META).filter(([r]) => r !== 'owner').map(([r, meta]) => (
               <button key={r} type="button" onClick={() => setRole(r)}
                 className="px-3 py-1 rounded-md text-xs font-medium transition-all"
                 style={role === r ? { background: meta.avatar, color: '#fff' } : { background: 'transparent', color: 'var(--t3)' }}>

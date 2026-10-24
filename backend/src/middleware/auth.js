@@ -1,49 +1,120 @@
-const jwt = require('jsonwebtoken');
-const db  = require('../db');
+const db = require('../db');
+const { verifyToken } = require('../services/tokens');
+
+// ── Identity-failure status (feature flag) ───────────────────────────────────
+// An identity failure means the token is well-formed but no longer identifies a
+// user the server will serve: unknown or inactive user, revoked membership.
+// Extensions before 2.2.0 clear their token only on 401 and treat 403 as a
+// transient failed sync, so these stay 401 until 2.2.0 is the installed majority.
+// Set AUTH_IDENTITY_DENIAL_403=true to switch (docs/SCHEMA-MAPPING.md §3.2).
+// Read per request so tests and operators can flip it without a restart.
+function identityDenialStatus() {
+  return process.env.AUTH_IDENTITY_DENIAL_403 === 'true' ? 403 : 401;
+}
+
+// Every denial carries a stable `code` so clients can tell middleware denials
+// from route-level errors that happen to share a status.
+function deny(res, status, code, error) {
+  return res.status(status).json({ error, code });
+}
+
+// One round-trip: the user, the org the token names (or the user's active org
+// when the token predates org claims), and the membership that ties them.
+const IDENTITY_SQL = `
+  SELECT u.id, u.email, u.name, u.status, u.can_access_console,
+         u.role      AS user_role,
+         u.org_id    AS user_org_id,
+         m.role      AS membership_role,
+         o.id        AS org_id,
+         o.kind      AS org_kind,
+         o.plan      AS org_plan
+    FROM users u
+    LEFT JOIN organisations o ON o.id = COALESCE($2::int, u.org_id)
+    LEFT JOIN memberships   m ON m.user_id = u.id AND m.org_id = o.id
+   WHERE u.id = $1`;
 
 async function requireAuth(req, res, next) {
   const header = req.headers.authorization;
   if (!header?.startsWith('Bearer ')) {
-    return res.status(401).json({ error: 'Missing or invalid Authorization header' });
+    return deny(res, 401, 'token_missing', 'Missing or invalid Authorization header');
   }
 
-  const token = header.slice(7);
   let payload;
   try {
-    payload = jwt.verify(token, process.env.JWT_SECRET);
+    payload = verifyToken(header.slice(7));
   } catch {
-    return res.status(401).json({ error: 'Invalid or expired token' });
+    return deny(res, 401, 'token_invalid', 'Invalid or expired token');
   }
 
-  // Legacy JWTs (issued before the multi-tenancy / role rollout) may lack org_id
-  // and/or role. Fall back to a one-shot DB lookup so existing sessions keep working
-  // — and so requireRole doesn't lock a legacy admin out of the console.
-  if (payload.org_id === undefined || payload.org_id === null || payload.role === undefined) {
-    try {
-      const { rows } = await db.query('SELECT org_id, role FROM users WHERE id = $1', [payload.id]);
-      if (payload.org_id === undefined || payload.org_id === null) payload.org_id = rows[0]?.org_id ?? null;
-      if (payload.role === undefined) payload.role = rows[0]?.role ?? null;
-    } catch (err) {
-      console.error('[auth] user lookup failed:', err.message);
-      return res.status(500).json({ error: 'Internal server error' });
-    }
+  // New tokens carry `sub`; tokens issued before the cutover carry only `id`.
+  const userId = Number(payload.sub ?? payload.id);
+  if (!Number.isInteger(userId) || userId < 1) {
+    return deny(res, 401, 'token_invalid', 'Invalid or expired token');
+  }
+  const tokenOrgId = Number.isInteger(payload.org_id) ? payload.org_id : null;
+
+  let row;
+  try {
+    ({ rows: [row] } = await db.query(IDENTITY_SQL, [userId, tokenOrgId]));
+  } catch (err) {
+    console.error('[auth] identity lookup failed:', err.message);
+    return res.status(500).json({ error: 'Internal server error' });
   }
 
-  req.user = payload;
+  if (!row) {
+    return deny(res, identityDenialStatus(), 'user_not_found', 'This account no longer exists');
+  }
+  if (row.status && row.status !== 'active') {
+    return deny(res, identityDenialStatus(), 'user_inactive', 'This account is inactive');
+  }
+  // A token for an org the user neither belongs to nor has as active org is refused.
+  if (tokenOrgId !== null && row.membership_role === null && row.user_org_id !== tokenOrgId) {
+    return deny(res, identityDenialStatus(), 'membership_revoked', 'Your access to this organisation has been removed');
+  }
+  if (tokenOrgId !== null && row.org_id === null) {
+    return deny(res, identityDenialStatus(), 'membership_revoked', 'This organisation no longer exists');
+  }
+
+  req.user = {
+    id:                 row.id,
+    email:              row.email,
+    name:               row.name,
+    org_id:             row.org_id ?? row.user_org_id ?? null,
+    // Role comes from the database, never from the token, so a change takes
+    // effect on the next request. users.role is the fallback until migration 028.
+    role:               row.membership_role ?? row.user_role,
+    status:             row.status,
+    org_kind:           row.org_kind ?? null,
+    plan:               row.org_plan ?? null,
+    can_access_console: !!row.can_access_console,
+    auth_kind:          'password',
+    did:                null,
+  };
   next();
 }
 
 // Authorization gate. Must run AFTER requireAuth (relies on req.user).
 // Usage: router.post('/', requireAuth, requireRole('admin'), handler)
-// Denies with 403 if the authenticated user's role is not in allowedRoles.
+//
+// `owner` satisfies requireRole('admin') only for a team organisation and a
+// password identity: device identities are owner of their personal workspace
+// but are denied on every role-gated route.
 function requireRole(...allowedRoles) {
   return function (req, res, next) {
     if (!req.user) {
       // Misuse: requireRole placed before requireAuth.
       return res.status(500).json({ error: 'Authorization misconfigured' });
     }
-    if (!allowedRoles.includes(req.user.role)) {
-      return res.status(403).json({ error: 'Forbidden: insufficient privileges' });
+    const { role, org_kind, auth_kind } = req.user;
+    if (auth_kind === 'device') {
+      return deny(res, 403, 'forbidden', 'Forbidden: insufficient privileges');
+    }
+    let allowed = allowedRoles.includes(role);
+    if (!allowed && role === 'owner' && allowedRoles.includes('admin')) {
+      allowed = org_kind === 'team';
+    }
+    if (!allowed) {
+      return deny(res, 403, 'forbidden', 'Forbidden: insufficient privileges');
     }
     next();
   };

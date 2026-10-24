@@ -1,12 +1,12 @@
 const express   = require('express');
 const crypto    = require('crypto');
 const bcrypt    = require('bcryptjs');
-const jwt       = require('jsonwebtoken');
 const rateLimit = require('express-rate-limit');
 const db        = require('../db');
 const { requireAuth } = require('../middleware/auth');
 const { sendPasswordResetEmail, sendWelcomeEmail } = require('../services/email');
 const { seedOrg } = require('../services/seedOrg');
+const { signToken } = require('../services/tokens');
 
 const router = express.Router();
 
@@ -75,32 +75,35 @@ router.post('/signup', signupLimiter, async (req, res) => {
     const trialEnd = new Date();
     trialEnd.setDate(trialEnd.getDate() + 14);
 
-    // Create organisation
-    const orgResult = await db.query(
-      `INSERT INTO organisations (name, admin_email, trial_ends_at, subscription_status, plan, signup_source)
-       VALUES ($1, $2, $3, 'trial', 'trial', 'website')
-       RETURNING id`,
-      [company.trim(), cleanEmail, trialEnd]
-    );
-    const orgId = orgResult.rows[0].id;
+    // Organisation, owner user, owner membership and default policy are one
+    // transaction: an org is never committed without its seed (an unseeded org
+    // makes /api/policy answer with zero rules), and never without a membership.
+    const { orgId, userId } = await db.withTransaction(async (client) => {
+      const orgResult = await client.query(
+        `INSERT INTO organisations (name, admin_email, trial_ends_at, subscription_status, plan, signup_source)
+         VALUES ($1, $2, $3, 'trial', 'trial', 'website')
+         RETURNING id`,
+        [company.trim(), cleanEmail, trialEnd]
+      );
+      const orgId = orgResult.rows[0].id;
 
-    // Create admin user linked to org
-    const userResult = await db.query(
-      `INSERT INTO users (email, password, name, role, status, can_access_console, password_needs_reset, activated_at, org_id)
-       VALUES ($1, $2, $3, 'admin', 'active', true, false, NOW(), $4)
-       RETURNING id, email, name, role`,
-      [cleanEmail, hash, name.trim(), orgId]
-    );
-    const userId = userResult.rows[0].id;
+      // users.role is mirrored ('admin' is its closest value) until migration 028.
+      const userResult = await client.query(
+        `INSERT INTO users (email, password, name, role, status, can_access_console, password_needs_reset, activated_at, org_id)
+         VALUES ($1, $2, $3, 'admin', 'active', true, false, NOW(), $4)
+         RETURNING id`,
+        [cleanEmail, hash, name.trim(), orgId]
+      );
+      const userId = userResult.rows[0].id;
 
-    // Seed default rules, LLMs, and settings for the new org.
-    // Failures here are non-fatal — the org is usable and the admin can
-    // create rules manually — but they should be rare so we log loudly.
-    try {
-      await seedOrg(orgId, { orgName: company.trim() });
-    } catch (seedErr) {
-      console.error('[auth] Failed to seed defaults for org', orgId, seedErr.message);
-    }
+      await client.query(
+        `INSERT INTO memberships (user_id, org_id, role) VALUES ($1, $2, 'owner')`,
+        [userId, orgId]
+      );
+
+      await seedOrg(orgId, { orgName: company.trim(), client });
+      return { orgId, userId };
+    });
 
     // Send welcome email (non-blocking)
     try {
@@ -109,12 +112,7 @@ router.post('/signup', signupLimiter, async (req, res) => {
       console.error('[auth] Welcome email failed:', emailErr.message);
     }
 
-    // Generate JWT
-    const token = jwt.sign(
-      { id: userId, email: cleanEmail, role: 'admin', org_id: orgId, can_access_console: true },
-      process.env.JWT_SECRET,
-      { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
-    );
+    const token = signToken({ userId, email: cleanEmail, orgId, role: 'owner', canAccessConsole: true });
 
     res.status(201).json({
       success: true,
@@ -123,7 +121,7 @@ router.post('/signup', signupLimiter, async (req, res) => {
         id: userId,
         email: cleanEmail,
         name: name.trim(),
-        role: 'admin',
+        role: 'owner',
         company: company.trim(),
         can_access_console: true,
         trial_ends_at: trialEnd,
@@ -151,7 +149,13 @@ router.post('/login', loginLimiter, async (req, res) => {
   }
 
   try {
-    const { rows } = await db.query('SELECT * FROM users WHERE email = $1', [email.toLowerCase().trim()]);
+    const { rows } = await db.query(
+      `SELECT u.*, m.role AS membership_role
+         FROM users u
+         LEFT JOIN memberships m ON m.user_id = u.id AND m.org_id = u.org_id
+        WHERE u.email = $1`,
+      [email.toLowerCase().trim()]
+    );
     const user = rows[0];
 
     // Always run bcrypt compare to prevent timing attacks (even if user not found)
@@ -162,6 +166,12 @@ router.post('/login', loginLimiter, async (req, res) => {
 
     if (!user || !valid) {
       return res.status(401).json({ error: 'Invalid credentials' });
+    }
+
+    // Soft-deleted users must not be able to mint a token at all; requireAuth is
+    // the backstop for tokens issued before deactivation.
+    if (user.status && user.status !== 'active') {
+      return res.status(403).json({ error: 'This account is inactive', code: 'user_inactive' });
     }
 
     // Block console access for non-privileged users
@@ -175,17 +185,13 @@ router.post('/login', loginLimiter, async (req, res) => {
     // Update last login
     await db.query('UPDATE users SET last_login_at = NOW() WHERE id = $1', [user.id]);
 
-    const token = jwt.sign(
-      {
-        id: user.id,
-        email: user.email,
-        role: user.role,
-        org_id: user.org_id ?? null,
-        can_access_console: !!user.can_access_console,
-      },
-      process.env.JWT_SECRET,
-      { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
-    );
+    const token = signToken({
+      userId:           user.id,
+      email:            user.email,
+      orgId:            user.org_id ?? null,
+      role:             user.membership_role ?? user.role,   // users.role fallback until 028
+      canAccessConsole: !!user.can_access_console,
+    });
 
     res.json({ token });
   } catch (err) {
@@ -201,12 +207,13 @@ router.get('/me', requireAuth, async (req, res) => {
   try {
     const [userRes, settingsRes] = await Promise.all([
       db.query(
-        `SELECT u.id, u.email, u.name, u.role, u.status, u.created_at,
+        `SELECT u.id, u.email, u.name, COALESCE(m.role, u.role) AS role, u.status, u.created_at,
                 u.password_needs_reset, u.can_access_console, u.org_id,
                 o.name AS org_name_from_org, o.trial_ends_at,
                 o.subscription_status, o.plan
          FROM users u
          LEFT JOIN organisations o ON o.id = u.org_id
+         LEFT JOIN memberships   m ON m.user_id = u.id AND m.org_id = u.org_id
          WHERE u.id = $1`,
         [req.user.id]
       ),

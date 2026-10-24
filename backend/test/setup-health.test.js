@@ -104,6 +104,10 @@ test('POST /api/setup creates organisation, admin and default policy together', 
   assert.equal(orgs[0].kind, 'team');      // migration 020 default
   assert.equal(orgs[0].plan, 'enterprise');
 
+  // Owner membership created in the same transaction
+  const { rows: ms } = await db.query('SELECT role FROM memberships WHERE user_id = $1 AND org_id = $2', [admin.id, body.org_id]);
+  assert.equal(ms[0]?.role, 'owner');
+
   // Seeded inside the same transaction
   assert.ok(await count('rules', 'WHERE org_id = $1', [body.org_id]) > 0);
   assert.ok(await count('llms',  'WHERE org_id = $1', [body.org_id]) > 0);

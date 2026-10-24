@@ -1,0 +1,88 @@
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const jwt = require('jsonwebtoken');
+const { db, resetDb, startApp, count } = require('./helpers');
+
+let api;
+let ipCounter = 0;
+const nextIp = () => `10.1.0.${++ipCounter}`;
+const post = (path, body, ip = nextIp()) =>
+  fetch(api.baseUrl + path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': ip },
+    body: JSON.stringify(body),
+  });
+
+before(async () => {
+  await resetDb();
+  api = await startApp();
+});
+after(async () => {
+  await api.close();
+  await db.pool.end();
+});
+
+test('signup creates organisation, owner user, owner membership and default policy in one transaction', async () => {
+  const res = await post('/api/auth/signup', {
+    name: 'Ada', email: 'Ada@Signup.test', company: 'Signup Co', password: 'password123',
+  });
+  const body = await res.json();
+  assert.equal(res.status, 201, JSON.stringify(body));
+  assert.equal(body.user.role, 'owner');
+
+  const claims = jwt.decode(body.token);
+  assert.equal(claims.sub, String(body.user.id));
+  assert.equal(claims.id, body.user.id);
+  assert.equal(claims.iss, 'hellm');
+  // the `role` claim is the users.role mirror (owner → admin) for rolled-back code
+  assert.equal(claims.role, 'admin');
+  assert.equal(claims.auth_kind, 'password');
+
+  const { rows: [m] } = await db.query(`SELECT role, org_id FROM memberships WHERE user_id = $1`, [body.user.id]);
+  assert.equal(m.role, 'owner');
+  assert.ok(await count('rules', 'WHERE org_id = $1', [m.org_id]) > 0);
+  assert.equal(await count('settings', 'WHERE org_id = $1', [m.org_id]), 1);
+  // users.role mirror
+  assert.equal((await db.query(`SELECT role FROM users WHERE id = $1`, [body.user.id])).rows[0].role, 'admin');
+});
+
+test('signup rolls everything back when the seed fails', async () => {
+  // Make the seed's settings insert fail by hiding the table for the duration.
+  await db.query(`ALTER TABLE settings RENAME TO settings_broken`);
+  try {
+    const orgsBefore = await count('organisations');
+    const res = await post('/api/auth/signup', {
+      name: 'Bob', email: 'bob@signup.test', company: 'Fail Co', password: 'password123',
+    });
+    assert.equal(res.status, 500);
+    assert.equal(await count('organisations'), orgsBefore);
+    assert.equal(await count('users', `WHERE email = 'bob@signup.test'`), 0);
+    assert.equal(await count('memberships'), 1);
+  } finally {
+    await db.query(`ALTER TABLE settings_broken RENAME TO settings`);
+  }
+});
+
+test('login issues a token whose role is the membership role and refuses inactive users', async () => {
+  let res = await post('/api/auth/login', { email: 'ada@signup.test', password: 'password123', source: 'console' });
+  const loginBody = await res.json();
+  assert.equal(res.status, 200, JSON.stringify(loginBody));
+  const claims = jwt.decode(loginBody.token);
+  assert.equal(claims.role, 'admin', 'mirror value in the claim; /me reports owner');
+  assert.equal(claims.sub, String(claims.id));
+
+  await db.query(`UPDATE users SET status = 'inactive' WHERE email = 'ada@signup.test'`);
+  res = await post('/api/auth/login', { email: 'ada@signup.test', password: 'password123' });
+  assert.equal(res.status, 403);
+  assert.equal((await res.json()).code, 'user_inactive');
+  await db.query(`UPDATE users SET status = 'active' WHERE email = 'ada@signup.test'`);
+});
+
+test('GET /api/auth/me reports the membership role', async () => {
+  const { token } = await (await post('/api/auth/login', { email: 'ada@signup.test', password: 'password123' })).json();
+  const res = await fetch(api.baseUrl + '/api/auth/me', { headers: { Authorization: `Bearer ${token}` } });
+  assert.equal(res.status, 200);
+  const { user } = await res.json();
+  assert.equal(user.role, 'owner');
+  assert.equal(user.org_name, 'Signup Co');
+});

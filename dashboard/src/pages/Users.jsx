@@ -12,6 +12,7 @@ import { SortIcon, ColFilter } from '../components/TableUtils'
 // ── Constants ──────────────────────────────────────────────────────────────────
 
 const ROLE_META = {
+  owner:    { label: 'Owner',    bg: 'rgba(168,85,247,0.1)',  color: '#a855f7', border: 'rgba(168,85,247,0.25)',  avatar: '#a855f7' },
   admin:    { label: 'Admin',    bg: 'rgba(22,163,74,0.1)',   color: '#16a34a', border: 'rgba(22,163,74,0.25)',   avatar: '#16a34a' },
   manager:  { label: 'Manager', bg: 'rgba(37,99,235,0.1)',   color: '#2563eb', border: 'rgba(37,99,235,0.25)',   avatar: '#2563eb' },
   employee: { label: 'Employee',bg: 'rgba(107,114,128,0.1)', color: '#6b7280', border: 'rgba(107,114,128,0.25)', avatar: '#6b7280' },
@@ -704,6 +705,7 @@ export default function Users() {
                   Role <SortIcon col="role" sortCol={sortCol} sortDir={sortDir} />
                   <ColFilter value={roleFilter} onChange={v => { setRoleFilter(v); setPage(0) }} options={[
                     { value: '',         label: 'All Roles' },
+                    { value: 'owner',    label: 'Owner'     },
                     { value: 'employee', label: 'Employee'  },
                     { value: 'manager',  label: 'Manager'   },
                     { value: 'admin',    label: 'Admin'     },

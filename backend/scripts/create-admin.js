@@ -58,6 +58,13 @@ async function createAdmin() {
           WHERE id = $2`,
         [hash, user.id]
       );
+      // Ensure a membership exists; never demote an existing owner.
+      await client.query(
+        `INSERT INTO memberships (user_id, org_id, role) VALUES ($1, $2, 'admin')
+         ON CONFLICT (user_id, org_id) DO UPDATE SET role = 'admin'
+         WHERE memberships.role <> 'owner'`,
+        [user.id, user.org_id]
+      );
       return { created: false, userId: user.id, orgId: user.org_id };
     }
 
@@ -74,6 +81,11 @@ async function createAdmin() {
        VALUES ($1, $2, 'admin', 'active', true, false, NOW(), $3)
        RETURNING id`,
       [email, hash, orgId]
+    );
+
+    await client.query(
+      `INSERT INTO memberships (user_id, org_id, role) VALUES ($1, $2, 'owner')`,
+      [userRes.rows[0].id, orgId]
     );
 
     await seedOrg(orgId, { orgName, client });

@@ -27,8 +27,8 @@ router.get('/', requireAuth, requireRole('admin'), async (req, res) => {
     values.push(`%${search}%`);
     i++;
   }
-  if (role && ['admin', 'manager', 'employee'].includes(role)) {
-    conditions.push(`u.role = $${i++}`);
+  if (role && ['owner', 'admin', 'manager', 'employee'].includes(role)) {
+    conditions.push(`COALESCE(m.role, u.role) = $${i++}`);
     values.push(role);
   }
   if (status && ['active', 'inactive', 'suspended'].includes(status)) {
@@ -49,7 +49,7 @@ router.get('/', requireAuth, requireRole('admin'), async (req, res) => {
     const [dataRes, countRes] = await Promise.all([
       db.query(`
         SELECT
-          u.id, u.email, u.name, u.role, u.status, u.created_at,
+          u.id, u.email, u.name, COALESCE(m.role, u.role) AS role, u.status, u.created_at,
           COALESCE(
             array_agg(g.name ORDER BY g.name) FILTER (WHERE g.name IS NOT NULL),
             '{}'
@@ -57,14 +57,16 @@ router.get('/', requireAuth, requireRole('admin'), async (req, res) => {
           COUNT(v.id)::int  AS violation_count,
           MAX(v.created_at) AS last_violation_at
         FROM users u
+        LEFT JOIN memberships m ON m.user_id = u.id AND m.org_id = u.org_id
         LEFT JOIN user_groups ug ON ug.user_id = u.id
         LEFT JOIN groups g ON g.id = ug.group_id AND g.org_id = $1
         LEFT JOIN violations v ON v.user_email = u.email AND v.org_id = $1
         ${where}
-        GROUP BY u.id
+        GROUP BY u.id, m.role
         ORDER BY u.created_at DESC
       `, values),
-      db.query(`SELECT COUNT(*)::int AS count FROM users u ${where}`, values),
+      db.query(`SELECT COUNT(*)::int AS count FROM users u
+                LEFT JOIN memberships m ON m.user_id = u.id AND m.org_id = u.org_id ${where}`, values),
     ]);
     res.json({ users: dataRes.rows, total: countRes.rows[0].count });
   } catch (err) {
@@ -106,12 +108,20 @@ router.post('/', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     const hash = await bcrypt.hash(tempPassword, 10);
     const canConsole = safeRole === 'admin';
-    const { rows } = await db.query(
-      `INSERT INTO users (email, password, name, role, status, password_needs_reset, can_access_console, org_id)
-       VALUES ($1, $2, $3, $4, $5, true, $6, $7)
-       RETURNING id, email, name, role, status, created_at`,
-      [email.toLowerCase().trim(), hash, name || null, safeRole, safeStatus, canConsole, orgId]
-    );
+    // User and membership are created together; users.role is mirrored until 028.
+    const rows = await db.withTransaction(async (client) => {
+      const ins = await client.query(
+        `INSERT INTO users (email, password, name, role, status, password_needs_reset, can_access_console, org_id)
+         VALUES ($1, $2, $3, $4, $5, true, $6, $7)
+         RETURNING id, email, name, role, status, created_at`,
+        [email.toLowerCase().trim(), hash, name || null, safeRole, safeStatus, canConsole, orgId]
+      );
+      await client.query(
+        `INSERT INTO memberships (user_id, org_id, role) VALUES ($1, $2, $3)`,
+        [ins.rows[0].id, orgId, safeRole]
+      );
+      return ins.rows;
+    });
 
     // Send invite email (non-blocking — don't fail user creation if email fails)
     let emailSent = false;
@@ -151,7 +161,10 @@ router.get('/:id', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     const [userRes, groupsRes, violationRes] = await Promise.all([
       db.query(
-        'SELECT id, email, name, role, status, created_at FROM users WHERE id = $1 AND org_id = $2',
+        `SELECT u.id, u.email, u.name, COALESCE(m.role, u.role) AS role, u.status, u.created_at
+           FROM users u
+           LEFT JOIN memberships m ON m.user_id = u.id AND m.org_id = u.org_id
+          WHERE u.id = $1 AND u.org_id = $2`,
         [id, orgId]
       ),
       db.query(`
@@ -219,11 +232,34 @@ router.patch('/:id', requireAuth, requireRole('admin'), async (req, res) => {
   values.push(orgId);
 
   try {
-    const { rows } = await db.query(
-      `UPDATE users SET ${fields.join(', ')} WHERE id = $${i} AND org_id = $${i + 1}
-       RETURNING id, email, name, role, status, created_at`,
-      values
-    );
+    const rows = await db.withTransaction(async (client) => {
+      // The owner cannot be demoted or deactivated here: no route can grant
+      // `owner` back, so the org would be left ownerless. Ownership transfer is a
+      // separate, future action.
+      if (req.body.role !== undefined || req.body.status !== undefined) {
+        const { rows: [m] } = await client.query(
+          `SELECT role FROM memberships WHERE user_id = $1 AND org_id = $2 FOR UPDATE`, [id, orgId]
+        );
+        if (m && m.role === 'owner') return { ownerProtected: true };
+      }
+      const upd = await client.query(
+        `UPDATE users SET ${fields.join(', ')} WHERE id = $${i} AND org_id = $${i + 1}
+         RETURNING id, email, name, role, status, created_at`,
+        values
+      );
+      if (upd.rows.length && req.body.role !== undefined) {
+        // memberships is the source of truth for roles; users.role is the mirror.
+        await client.query(
+          `INSERT INTO memberships (user_id, org_id, role) VALUES ($1, $2, $3)
+           ON CONFLICT (user_id, org_id) DO UPDATE SET role = EXCLUDED.role`,
+          [id, orgId, req.body.role]
+        );
+      }
+      return upd.rows;
+    });
+    if (rows.ownerProtected) {
+      return res.status(409).json({ error: 'The organisation owner cannot be changed through this route', code: 'owner_protected' });
+    }
     if (!rows.length) return res.status(404).json({ error: 'User not found' });
     res.json({ user: { ...rows[0], avatar_initials: avatarInitials(rows[0].name) } });
   } catch (err) {
@@ -274,6 +310,12 @@ router.delete('/:id', requireAuth, requireRole('admin'), async (req, res) => {
   const orgId = req.user.org_id;
 
   try {
+    const { rows: [m] } = await db.query(
+      `SELECT role FROM memberships WHERE user_id = $1 AND org_id = $2`, [id, orgId]
+    );
+    if (m && m.role === 'owner') {
+      return res.status(409).json({ error: 'The organisation owner cannot be deactivated', code: 'owner_protected' });
+    }
     const { rowCount } = await db.query(
       `UPDATE users SET status = 'inactive' WHERE id = $1 AND org_id = $2`,
       [id, orgId]

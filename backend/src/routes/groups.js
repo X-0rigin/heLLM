@@ -61,14 +61,15 @@ router.get('/:id', requireAuth, requireRole('admin'), async (req, res) => {
       db.query('SELECT * FROM groups WHERE id = $1 AND org_id = $2', [id, orgId]),
       db.query(`
         SELECT
-          u.id, u.email, u.name, u.role, u.status, u.created_at,
+          u.id, u.email, u.name, COALESCE(m.role, u.role) AS role, u.status, u.created_at,
           COUNT(v.id)::int  AS violation_count,
           MAX(v.created_at) AS last_violation_at
         FROM users u
         JOIN user_groups ug ON ug.user_id = u.id AND ug.group_id = $1
+        LEFT JOIN memberships m ON m.user_id = u.id AND m.org_id = u.org_id
         LEFT JOIN violations v ON v.user_email = u.email AND v.org_id = $2
         WHERE u.org_id = $2
-        GROUP BY u.id
+        GROUP BY u.id, m.role
         ORDER BY u.name
       `, [id, orgId]),
     ]);

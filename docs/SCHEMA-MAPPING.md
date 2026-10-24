@@ -166,7 +166,7 @@ heLLM's `users` is the result of migrations 001, 011, 015, 016, 017, 019. Bearer
 | `email` | `TEXT NOT NULL UNIQUE` (global) | `text NOT NULL UNIQUE` (global) | Keep global `UNIQUE`. Login and password reset resolve a user by email before any org is known; that is the documented exception to the `UNIQUE (org_id, x)` rule. Multi-org membership is **out of scope** for the port (see 3.4) |
 | `password` | `TEXT NOT NULL` (bcrypt) | — (no passwords at all) | **Make nullable.** Device identities have none. Add `CHECK (auth_kind = 'device' OR password IS NOT NULL)` |
 | `auth_kind` | — | — (implicit: every user is a device) | **New:** `VARCHAR(20) NOT NULL DEFAULT 'password' CHECK IN ('password','device')`. Login must reject `device` rows before calling bcrypt |
-| `role` | `TEXT NOT NULL DEFAULT 'admin'`, **no CHECK**; code uses `admin\|manager\|employee` | dropped in 002 (moved to `memberships.role`) | **Mirror, then drop** (section 3.4 and migration 027). Role lives on `memberships`. Default changed to `'employee'` in 022 so a writer that stops setting it cannot mint admins |
+| `role` | `TEXT NOT NULL DEFAULT 'admin'`, **no CHECK**; code uses `admin\|manager\|employee` | dropped in 002 (moved to `memberships.role`) | **Mirror, then drop** (section 3.4 and migration 028). Role lives on `memberships`. Default changed to `'employee'` in 023 so a writer that stops setting it cannot mint admins |
 | `org_id` | `INTEGER NOT NULL REFERENCES organisations ON DELETE SET NULL` | dropped in 002 | **Keep**, redefined as the user's *active* org. Change FK action to `ON DELETE RESTRICT` (`SET NULL` on a `NOT NULL` column can never succeed) |
 | `name` | `VARCHAR(255)` | `display_name text` | Keep `name`; port Bearer's `display_name` reads/writes onto it. Device users get `Anonymous device <8 hex>` |
 | `avatar_url` | — | `text` | **Do not port.** No Bearer route reads or writes it |
@@ -355,7 +355,7 @@ Resend to any address with no per-route limiter.
 | add `auth_kind VARCHAR(20) NOT NULL DEFAULT 'password'` | Login and admin UIs must distinguish the two kinds explicitly, not by sniffing the email domain |
 | `role` default `'admin'` → `'employee'` | Once code stops writing the column, the old default would store every new user as admin |
 | `org_id` FK action `ON DELETE SET NULL` → `ON DELETE RESTRICT` | Column is `NOT NULL`; the current declaration can never fire successfully |
-| `role` dropped (migration 027, later) | Role moves to `memberships` |
+| `role` dropped (migration 028, later) | Role moves to `memberships` |
 | Everything else unchanged | |
 
 ### 3.4 Does `memberships` replace `users.role` or sit beside it?
@@ -386,12 +386,12 @@ Resend to any address with no per-route limiter.
   removing a member's row for their only org fails at commit (23503), which makes the
   "no row ⇒ 403" revocation story impossible. The invariant "a membership row exists for
   `(users.id, users.org_id)`" is enforced in code: every writer that inserts a user
-  inserts the membership on the same client in the same transaction, and migration 027
+  inserts the membership on the same client in the same transaction, and migration 028
   refuses to run if the invariant does not hold.
 - Removing a user from their org stays what it is today: `status = 'inactive'`
   (soft delete). `requireAuth` denies on status, so it is immediate.
 
-Backfill for the initial `memberships` rows (migration 021), written out because the
+Backfill for the initial `memberships` rows (migration 022), written out because the
 prose version was underspecified:
 
 ```sql
@@ -490,13 +490,14 @@ Rules for every file, because of how `run.js` behaves:
 | # | File | One line |
 |---|---|---|
 | 020 | `020_organisations_kind_plan.sql` | `UPDATE organisations SET plan='trial' WHERE plan IS NULL OR plan NOT IN (…)`; then `plan NOT NULL` + guarded CHECK (`trial,free,team,business,enterprise`); add `kind` (`team`/`personal`, default `team`, guarded CHECK); `signup_source` stays unconstrained, `device` becomes a documented value |
-| 021 | `021_memberships.sql` | Create `memberships` (`SERIAL` id, integer FKs `ON DELETE CASCADE`, role guarded CHECK `owner/admin/manager/employee`, `UNIQUE (user_id, org_id)`, both indexes); run the backfill SQL in 3.4 (total `CASE`, never aborts) |
-| 022 | `022_users_identity.sql` | Add `users.auth_kind`; drop `NOT NULL` on `users.password`; guarded `auth_kind`/`password` CHECK; `ALTER COLUMN role SET DEFAULT 'employee'`; `DROP CONSTRAINT IF EXISTS users_org_id_fkey` then guarded re-add with `ON DELETE RESTRICT` |
-| 023 | `023_devices.sql` | Create `devices` as specified in 3.2 (no `org_id`), with its index |
-| 024 | `024_audit_logs.sql` | Create `audit_logs` with `SERIAL` id, `org_id INTEGER NOT NULL ON DELETE CASCADE` (tenant-less events go to the application log, not this table), `user_id INTEGER ON DELETE SET NULL`, `resource_id TEXT` (mixed integer/uuid resources), `details JSONB`, `ip_address INET`, `user_agent`, both indexes |
-| 025 | `025_contexts.sql` | Create `contexts` with `UUID id DEFAULT gen_random_uuid()` (built in on PG 13+; Railway provisions 15/16; ids are handed to the extension and should not be enumerable), `org_id INTEGER NOT NULL ON DELETE CASCADE`, `user_id INTEGER NULL ON DELETE SET NULL` (the row survives its author; the cleanup job in 3.2 deletes users), `source_platform` CHECK, `raw_content JSONB NOT NULL`, `processed_content JSONB`, both indexes |
-| 026 | `026_transfers.sql` | Create `transfers` with `UUID id DEFAULT gen_random_uuid()`, `org_id INTEGER NOT NULL ON DELETE CASCADE`, `user_id INTEGER NULL ON DELETE SET NULL`, `context_id UUID NOT NULL ON DELETE CASCADE`, `status` CHECK default `pending`, `error_message`, both indexes |
-| 027 | `027_users_drop_role.sql` | **Ships only after the cutover commit below.** Starts with a data guard: `DO $$ … IF EXISTS (SELECT 1 FROM users u LEFT JOIN memberships m ON m.user_id = u.id AND m.org_id = u.org_id WHERE m.user_id IS NULL) THEN RAISE EXCEPTION … END IF …$$` (the same SELECT is run against production and must return zero rows before pushing, because a `RAISE` here crash-loops); then `ALTER TABLE users DROP COLUMN IF EXISTS role` |
+| 021 | `021_remove_011_fixture_accounts.sql` | *(shipped 2026-10-24)* Delete the three fixture users seeded by 011 (`alice|bob|carol@acme.com`, matched on exact address, never by domain) and their violations, user-scoped rules and group memberships; idempotent |
+| 022 | `022_memberships.sql` | Create `memberships` (`SERIAL` id, integer FKs `ON DELETE CASCADE`, role guarded CHECK `owner/admin/manager/employee`, `UNIQUE (user_id, org_id)`, both indexes); run the backfill SQL in 3.4 (total `CASE`, never aborts) |
+| 023 | `023_users_identity.sql` | Add `users.auth_kind`; drop `NOT NULL` on `users.password`; guarded `auth_kind`/`password` CHECK; `ALTER COLUMN role SET DEFAULT 'employee'`; `DROP CONSTRAINT IF EXISTS users_org_id_fkey` then guarded re-add with `ON DELETE RESTRICT` |
+| 024 | `024_devices.sql` | Create `devices` as specified in 3.2 (no `org_id`), with its index |
+| 025 | `025_audit_logs.sql` | Create `audit_logs` with `SERIAL` id, `org_id INTEGER NOT NULL ON DELETE CASCADE` (tenant-less events go to the application log, not this table), `user_id INTEGER ON DELETE SET NULL`, `resource_id TEXT` (mixed integer/uuid resources), `details JSONB`, `ip_address INET`, `user_agent`, both indexes |
+| 026 | `026_contexts.sql` | Create `contexts` with `UUID id DEFAULT gen_random_uuid()` (built in on PG 13+; Railway provisions 15/16; ids are handed to the extension and should not be enumerable), `org_id INTEGER NOT NULL ON DELETE CASCADE`, `user_id INTEGER NULL ON DELETE SET NULL` (the row survives its author; the cleanup job in 3.2 deletes users), `source_platform` CHECK, `raw_content JSONB NOT NULL`, `processed_content JSONB`, both indexes |
+| 027 | `027_transfers.sql` | Create `transfers` with `UUID id DEFAULT gen_random_uuid()`, `org_id INTEGER NOT NULL ON DELETE CASCADE`, `user_id INTEGER NULL ON DELETE SET NULL`, `context_id UUID NOT NULL ON DELETE CASCADE`, `status` CHECK default `pending`, `error_message`, both indexes |
+| 028 | `028_users_drop_role.sql` | **Ships only after the cutover commit below.** Starts with a data guard: `DO $$ … IF EXISTS (SELECT 1 FROM users u LEFT JOIN memberships m ON m.user_id = u.id AND m.org_id = u.org_id WHERE m.user_id IS NULL) THEN RAISE EXCEPTION … END IF …$$` (the same SELECT is run against production and must return zero rows before pushing, because a `RAISE` here crash-loops); then `ALTER TABLE users DROP COLUMN IF EXISTS role` |
 
 **Done in the pre-port hardening commit** (2026-10-24, with migration 020):
 `db.withTransaction(fn)`; `seedOrg(orgId, { orgName, client })` takes the transaction
@@ -507,14 +508,14 @@ non-admin without `ADMIN_PROMOTE=1`); `/api/health` pings the DB (rate limited);
 2.2.0 signs out on any 401/403 from the backend. Migration 019 was also made safe on an
 empty database (it deletes the fixture rows instead of adopting them).
 
-**The cutover commit** (code, between 026 and 027; one commit because its parts cannot
+**The cutover commit** (code, between 027 and 028; one commit because its parts cannot
 be live without each other):
 
 - The audit writer takes the transaction client (`seedOrg` already does).
 - `POST /api/devices/register` with its rate limiter, the claim step in
   `/api/auth/login`, and signup/invite moved onto `withTransaction`, each inserting
   the membership row alongside the user. `users.role` keeps being written (mirrored)
-  until 027.
+  until 028.
 - `requireAuth` membership + device check with the compatibility rules in 3.2;
   `requireRole` with the `org_kind`/`auth_kind` denial; login and register refusing
   `status <> 'active'`. Auth-middleware denials carry a stable `code` so clients can
@@ -559,10 +560,9 @@ Facts only, recorded here because the plan above has to account for them.
     clear their token only on `401` and keep it on `403`. The backend must not rely on
     `403` denials until 2.2.0 is the installed majority.
 12. `backend/.env.example` advertises `EXTENSION_API_KEY`, which nothing reads.
-13. Migration 011 seeded three employees (`alice|bob|carol@acme.com`) with the public
-    bcrypt hash of `changeme`, and 001/006 seeded fake rules, 150 fake violations and an
-    'Acme Corp' settings row. On a fresh database 019 now deletes them, but production
-    ran 011 before that change, so those three known-password, extension-capable
-    logins may still exist in the production org. Check with
-    `SELECT id, email, status FROM users WHERE email LIKE '%@acme.com'` and remove them
-    in the next migration if present.
+13. *(resolved by migration 021, 2026-10-24)* Migration 011 seeded three employees
+    (`alice|bob|carol@acme.com`) with the public bcrypt hash of `changeme`, and 001/006
+    seeded fake rules, 150 fake violations and an 'Acme Corp' settings row. On a fresh
+    database 019 deletes them; 021 removes the three accounts (and rows referencing
+    them) from databases that ran 011 earlier. The 001 fake violations and 006
+    settings row in the legacy org are not touched by 021.

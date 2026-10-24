@@ -7,6 +7,7 @@ const { requireAuth } = require('../middleware/auth');
 const { sendPasswordResetEmail, sendWelcomeEmail } = require('../services/email');
 const { seedOrg } = require('../services/seedOrg');
 const { signToken } = require('../services/tokens');
+const { emailProblem } = require('../services/validation');
 
 const router = express.Router();
 
@@ -53,9 +54,9 @@ router.post('/signup', signupLimiter, async (req, res) => {
     return res.status(400).json({ error: 'Password too long' });
   }
 
-  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  if (!emailRegex.test(email)) {
-    return res.status(400).json({ error: 'Invalid email format' });
+  const emailErr = emailProblem(email);
+  if (emailErr) {
+    return res.status(400).json({ error: emailErr });
   }
 
   const cleanEmail = email.toLowerCase().trim();
@@ -158,13 +159,17 @@ router.post('/login', loginLimiter, async (req, res) => {
     );
     const user = rows[0];
 
+    // Device identities have no password and can never log in this way; they are
+    // rejected before bcrypt, along the same constant-time path as an unknown email.
+    const canUsePassword = !!(user && user.auth_kind !== 'device' && user.password);
+
     // Always run bcrypt compare to prevent timing attacks (even if user not found)
     const dummyHash = '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy';
-    const valid = user
+    const valid = canUsePassword
       ? await bcrypt.compare(password, user.password)
       : await bcrypt.compare(password, dummyHash).then(() => false);
 
-    if (!user || !valid) {
+    if (!canUsePassword || !valid) {
       return res.status(401).json({ error: 'Invalid credentials' });
     }
 

@@ -75,6 +75,8 @@ test('POST /api/setup rejects a wrong secret and writes nothing', async () => {
 test('POST /api/setup rejects a malformed email before writing anything', async () => {
   const res = await post('/api/setup', { secret: process.env.SETUP_SECRET, email: 'root', password: 'password123' });
   assert.equal(res.status, 400);
+  const reserved = await post('/api/setup', { secret: process.env.SETUP_SECRET, email: 'd@anonymous.hellm.invalid', password: 'password123' });
+  assert.equal(reserved.status, 400);
   assert.equal(await count('organisations'), 0);
 });
 

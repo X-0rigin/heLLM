@@ -3,6 +3,7 @@ const bcrypt  = require('bcryptjs');
 const db = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { sendInviteEmail } = require('../services/email');
+const { emailProblem } = require('../services/validation');
 
 const router = express.Router();
 
@@ -93,8 +94,9 @@ router.post('/', requireAuth, requireRole('admin'), async (req, res) => {
   if (!email || typeof email !== 'string') {
     return res.status(400).json({ error: 'email is required' });
   }
-  if (email.length > 254) {
-    return res.status(400).json({ error: 'email too long' });
+  const emailErr = emailProblem(email);
+  if (emailErr) {
+    return res.status(400).json({ error: emailErr });
   }
 
   const validRoles = ['admin', 'manager', 'employee'];

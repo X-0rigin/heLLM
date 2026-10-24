@@ -63,6 +63,25 @@ test('signup rolls everything back when the seed fails', async () => {
   }
 });
 
+test('signup refuses the reserved anonymous device domain', async () => {
+  const res = await post('/api/auth/signup', {
+    name: 'Eve', email: 'device-1234@anonymous.hellm.invalid', company: 'X', password: 'password123',
+  });
+  assert.equal(res.status, 400);
+});
+
+test('login rejects a device identity even when a password is supplied', async () => {
+  const { rows: [org] } = await db.query(`SELECT id FROM organisations LIMIT 1`);
+  const { rows: [dev] } = await db.query(
+    `INSERT INTO users (email, org_id, auth_kind) VALUES ('device-zzzz@anonymous.hellm.invalid', $1, 'device') RETURNING id`, [org.id]
+  );
+  await db.query(`INSERT INTO memberships (user_id, org_id, role) VALUES ($1, $2, 'owner')`, [dev.id, org.id]);
+  const res = await post('/api/auth/login', { email: 'device-zzzz@anonymous.hellm.invalid', password: 'anything-at-all' });
+  assert.equal(res.status, 401);
+  assert.deepEqual(await res.json(), { error: 'Invalid credentials' });
+  await db.query(`DELETE FROM users WHERE id = $1`, [dev.id]);
+});
+
 test('login issues a token whose role is the membership role and refuses inactive users', async () => {
   let res = await post('/api/auth/login', { email: 'ada@signup.test', password: 'password123', source: 'console' });
   const loginBody = await res.json();

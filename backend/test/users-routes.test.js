@@ -43,6 +43,11 @@ test('POST /api/users creates the user and a membership with the same role', asy
   assert.equal((await db.query(`SELECT role FROM users WHERE id = $1`, [invitedId])).rows[0].role, 'manager');
 });
 
+test('POST /api/users refuses the reserved anonymous device domain', async () => {
+  const res = await call('POST', '/api/users', { email: 'device-1@anonymous.hellm.invalid', role: 'employee' });
+  assert.equal(res.status, 400);
+});
+
 test('PATCH /api/users/:id role updates the membership and the mirror', async () => {
   const res = await call('PATCH', `/api/users/${invitedId}`, { role: 'admin' });
   const patched = await res.json();

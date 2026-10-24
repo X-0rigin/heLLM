@@ -18,6 +18,7 @@ const groupsRoutes     = require('./routes/groups');
 const searchRoutes     = require('./routes/search');
 const contactRoutes    = require('./routes/contact');
 const { seedOrg }      = require('./services/seedOrg');
+const { emailProblem } = require('./services/validation');
 
 const app = express();
 app.set('trust proxy', 1); // trust Railway/Cloudflare proxy for X-Forwarded-For
@@ -124,9 +125,9 @@ app.post('/api/setup', setupLimiter, async (req, res) => {
     return res.status(400).json({ error: 'password must be at least 8 characters' });
   }
 
-  // organisations.admin_email is VARCHAR(255); users.email is the login identity.
-  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-    return res.status(400).json({ error: 'Invalid email format' });
+  const emailErr = emailProblem(email);
+  if (emailErr) {
+    return res.status(400).json({ error: emailErr });
   }
 
   if (org_name !== undefined && (typeof org_name !== 'string' || org_name.trim().length === 0 || org_name.length > 255)) {

@@ -13,6 +13,7 @@ require('dotenv').config();
 const bcrypt = require('bcryptjs');
 const db = require('../src/db');
 const { seedOrg } = require('../src/services/seedOrg');
+const { emailProblem } = require('../src/services/validation');
 
 const MIN_PASSWORD_LENGTH = 8;
 
@@ -21,8 +22,8 @@ async function createAdmin() {
   const password = process.env.ADMIN_PASSWORD || '';
   const orgName  = (process.env.ADMIN_ORG_NAME || 'heLLM').trim();
 
-  if (!email || !email.includes('@')) {
-    console.error('ADMIN_EMAIL is required and must be an email address.');
+  if (emailProblem(email)) {
+    console.error('ADMIN_EMAIL is required and must be a valid, non-reserved email address.');
     process.exit(1);
   }
   if (password.length < MIN_PASSWORD_LENGTH) {

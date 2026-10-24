@@ -21,7 +21,7 @@ function deny(res, status, code, error) {
 // One round-trip: the user, the org the token names (or the user's active org
 // when the token predates org claims), and the membership that ties them.
 const IDENTITY_SQL = `
-  SELECT u.id, u.email, u.name, u.status, u.can_access_console,
+  SELECT u.id, u.email, u.name, u.status, u.can_access_console, u.auth_kind,
          u.role      AS user_role,
          u.org_id    AS user_org_id,
          m.role      AS membership_role,
@@ -87,7 +87,7 @@ async function requireAuth(req, res, next) {
     org_kind:           row.org_kind ?? null,
     plan:               row.org_plan ?? null,
     can_access_console: !!row.can_access_console,
-    auth_kind:          'password',
+    auth_kind:          row.auth_kind,
     did:                null,
   };
   next();

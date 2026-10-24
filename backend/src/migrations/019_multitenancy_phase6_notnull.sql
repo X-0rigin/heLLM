@@ -32,8 +32,26 @@ BEGIN
     LIMIT 1;
   END IF;
 
+  -- Fresh database (no admin has ever existed): the only org-less rows are the
+  -- fixtures earlier migrations seeded — 001's rules/llms/150 fake violations,
+  -- 006's 'Acme Corp' settings row, 011's three employees with the public
+  -- bcrypt('changeme') hash and three groups. Adopting them into a default
+  -- organisation would turn every new install into a phantom tenant with
+  -- known-password logins, and leaving them makes the SET NOT NULL below fail,
+  -- so the chain could never complete on a new install. Delete them instead;
+  -- /api/setup then creates the first real organisation with its own seed.
+  -- Inert in production: this file is already recorded in _migrations.
   IF legacy_admin_id IS NULL THEN
-    RAISE NOTICE 'No admin user found — skipping orphan backfill';
+    DELETE FROM messages      WHERE org_id IS NULL;
+    DELETE FROM conversations WHERE org_id IS NULL;
+    DELETE FROM user_groups   WHERE user_id IN (SELECT id FROM users WHERE org_id IS NULL);
+    DELETE FROM violations    WHERE org_id IS NULL;
+    DELETE FROM rules         WHERE org_id IS NULL;
+    DELETE FROM llms          WHERE org_id IS NULL;
+    DELETE FROM settings      WHERE org_id IS NULL;
+    DELETE FROM groups        WHERE org_id IS NULL;
+    DELETE FROM users         WHERE org_id IS NULL;
+    RAISE NOTICE 'No admin user found — fresh database; removed org-less fixture rows instead of backfilling';
     RETURN;
   END IF;
 

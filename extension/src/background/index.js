@@ -11,6 +11,7 @@ import { filterBySelected } from '../lib/filter.js';
 import { getAdapter, SOURCE_LABELS } from '../lib/adapters/index.js';
 import { estimateTokens, getBudgetStatus, TARGET_CONTEXT } from '../lib/token-budget.js';
 import { checkTransfer, scanText as scanWithRules } from '../lib/transfer-policy.js';
+import { carryBlockedReason } from '../lib/carry.js';
 
 // ── Chrome identity — auto-detect employee email ─────────────────────────────
 
@@ -61,6 +62,9 @@ async function fetchAndStorePolicy() {
     await chrome.storage.local.set({
       [KEYS.RULES]:     data.rules || [],
       [KEYS.LLMS]:      data.llms  || [],
+      // Carry enablement travels with the policy; absent → the transfer
+      // dispatcher fails closed.
+      [KEYS.CARRY]:     data.carry ?? { enabled: false, source: 'disabled' },
       [KEYS.LAST_SYNC]: Date.now(),
     });
     console.log('[heLLM background] Policy synced — rules:', data.rules?.length);
@@ -496,6 +500,13 @@ async function handleTransferRequest(msg, sender) {
   if (!Array.isArray(target_platforms) || target_platforms.length === 0) {
     return { ok: false, error: 'missing_target_platforms' };
   }
+
+  // Admin-controlled Carry access (GET /api/policy → carry). The backend
+  // enforces the same rule on /api/contexts and /api/transfers; refusing here
+  // saves a round-trip and gives the user the reason.
+  const { [KEYS.CARRY]: carry } = await chrome.storage.local.get(KEYS.CARRY);
+  const blocked = carryBlockedReason(carry);
+  if (blocked) return { ok: false, error: blocked, code: 'carry_disabled' };
 
   let { context_id, source_platform, envelope } = msg;
   let source_tab_id = sender?.tab?.id ?? msg.source_tab_id ?? null;

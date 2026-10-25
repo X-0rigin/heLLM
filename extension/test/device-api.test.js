@@ -104,6 +104,26 @@ test('authedFetch ends the session (no retry) on 401 for a password token, on lo
   }
 });
 
+test('authedFetch keeps the session on a route-level 403 such as carry_disabled or forbidden', async () => {
+  for (const code of ['carry_disabled', 'forbidden']) {
+    chromeStub = installChrome();
+    chromeStub.store.set(KEYS.TOKEN, 't');
+    chromeStub.store.set(KEYS.AUTH_KIND, 'password');
+    const calls = installFetch([{ status: 403, body: { error: 'nope', code } }]);
+    await assert.rejects(api.createContext({ source_platform: 'claude', raw_content: {} }),
+      (e) => e instanceof api.BackendError && e.status === 403 && e.code === code, code);
+    assert.equal(calls.length, 1);
+    assert.equal(chromeStub.store.get(KEYS.TOKEN), 't', `${code}: token kept`);
+    assert.equal(chromeStub.store.has(KEYS.AUTH_ERROR), false, `${code}: no auth error recorded`);
+  }
+  // a 403 without any code is treated as an identity failure (legacy servers)
+  chromeStub = installChrome();
+  chromeStub.store.set(KEYS.TOKEN, 't');
+  installFetch([{ status: 403, body: { error: 'nope' } }]);
+  await assert.rejects(api.createContext({ source_platform: 'claude', raw_content: {} }));
+  assert.equal(chromeStub.store.has(KEYS.TOKEN), false);
+});
+
 test('authedFetch registers first when no token is stored, and surfaces non-auth errors with status and code', async () => {
   const calls = installFetch([REGISTER_OK, { status: 400, body: { error: 'bad', code: 'validation_failed' } }]);
   await assert.rejects(api.createContext({ source_platform: 'x', raw_content: {} }),

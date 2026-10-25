@@ -15,6 +15,7 @@ export const KEYS = {
   USER_ORG:       'hellm_user_org',
   RULES:          'hellm_rules',
   LLMS:           'hellm_llms',
+  CARRY:          'hellm_carry',          // { enabled, source } from GET /api/policy
   LAST_SYNC:      'hellm_last_sync',
 };
 

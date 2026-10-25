@@ -4,11 +4,20 @@
 //   * device token → re-register once and retry (device tokens live one day)
 //   * password token, or 401 login_required → end the session; the popup shows
 //     the login screen
-// On 403 (revoked device, inactive user, forbidden) → end the session, no retry.
+// On 403: identity failures (revoked device, inactive user, revoked membership)
+// end the session; a route-level 403 such as `carry_disabled` or `forbidden`
+// is a feature answer and only surfaces as an error.
 // Errors surface as Error("backend_<status>: <detail>") with `.status`/`.code`.
 
 import { API_BASE } from './config.js';
 import { ensureRegistered, getStoredAuth, endSession, RegisterError } from './device.js';
+
+// 403 codes that mean "this token no longer identifies a servable user".
+// Anything else on 403 is authorization or a feature gate, not a dead session.
+export const IDENTITY_CODES = new Set([
+  'token_missing', 'token_invalid', 'user_not_found', 'user_inactive',
+  'membership_revoked', 'device_revoked', 'login_required',
+]);
 
 export class BackendError extends Error {
   constructor(status, code, detail) {
@@ -52,7 +61,8 @@ export async function authedFetch(path, init = {}, { retry = true } = {}) {
         throw new BackendError(err.status, err.code, err.message);
       }
     }
-    await endSession({ status: res.status, code, context: path });
+    const identityFailure = res.status === 401 || code === null || IDENTITY_CODES.has(code);
+    if (identityFailure) await endSession({ status: res.status, code, context: path });
     throw new BackendError(res.status, code, body?.error || `http_${res.status}`);
   }
 

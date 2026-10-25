@@ -1,8 +1,16 @@
 // Service worker — handles API calls on behalf of content scripts to avoid CORS issues.
 console.log('[heLLM background] Service worker started.');
 
-const API_BASE    = __API_BASE__;
-const CONSOLE_URL = __CONSOLE_URL__;
+import { API_BASE, CONSOLE_URL, TARGET_URLS, READY_TIMEOUT_MS, INJECT_TIMEOUT_MS, SAFE_PASTE_LIMIT_CHARS, platformFromUrl } from '../lib/config.js';
+import { MSG } from '../lib/messages.js';
+import { KEYS } from '../lib/storage.js';
+import { ensureRegistered, RegisterError } from '../lib/device.js';
+import { authedFetch, createContext, createTransfer, BackendError } from '../lib/api.js';
+import { buildEnvelope } from '../lib/envelope.js';
+import { filterBySelected } from '../lib/filter.js';
+import { getAdapter, SOURCE_LABELS } from '../lib/adapters/index.js';
+import { estimateTokens, getBudgetStatus, TARGET_CONTEXT } from '../lib/token-budget.js';
+import { checkTransfer, scanText as scanWithRules } from '../lib/transfer-policy.js';
 
 // ── Chrome identity — auto-detect employee email ─────────────────────────────
 
@@ -27,76 +35,50 @@ async function autoSetUserEmail() {
   return null;
 }
 
-// ── Auth helper ──────────────────────────────────────────────────────────────
-async function getAuthHeaders() {
-  const { hellm_token } = await chrome.storage.local.get('hellm_token');
-  if (!hellm_token) return {};
-  return { Authorization: 'Bearer ' + hellm_token };
-}
-
-// Any 401 or 403 from the backend means this token no longer identifies a user the
-// server will serve (expired, revoked, deactivated, insufficient role). Drop it so
-// policy sync and violation reporting stop until the employee signs in again, and
-// leave a marker so the popup can say why it is showing the login screen.
-// The cached policy is NOT cleared: enforcement stays on last-known-good (rule 7).
-function isAuthFailure(status) {
-  return status === 401 || status === 403;
-}
-
-async function handleAuthFailure(status, context) {
-  console.warn(`[heLLM background] ${context} returned ${status} — signing out.`);
-  await chrome.storage.local.remove(['hellm_token', 'hellm_user_name', 'hellm_user_org']);
-  await chrome.storage.local.set({ hellm_auth_error: { status, context, at: Date.now() } });
+// ── Session bootstrap ────────────────────────────────────────────────────────
+// First run with no hellm_token: register this install as an anonymous device
+// and keep the device token (docs/SCHEMA-MAPPING.md §3.2 flow 1). An existing
+// token (device or password) is kept. lib/api.authedFetch renews device tokens
+// on 401 and ends the session on anything terminal, recording the reason for
+// the popup. The cached policy is never cleared: enforcement stays on
+// last-known-good (ground rule 7).
+async function bootRegister(reason) {
+  try {
+    await ensureRegistered();
+    console.log(`[heLLM background] session ready (${reason})`);
+  } catch (err) {
+    // login_required: this device is claimed by an org user who must sign in.
+    // device_blocked / 403: terminal until the id rotates (sign-out does that).
+    // 503/429: transient; the next sync retries.
+    console.warn(`[heLLM background] device registration skipped at ${reason}: ${err.message}`);
+  }
 }
 
 // ── Fetch and store policy ────────────────────────────────────────────────────
 async function fetchAndStorePolicy() {
   try {
-    const headers = await getAuthHeaders();
-
-    // No token → not authenticated. Do NOT wipe the last-known-good policy;
-    // the popup login flow sets a token and the next sync refreshes it.
-    if (!headers.Authorization) {
-      console.warn('[heLLM background] No auth token — skipping policy sync (keeping last-known-good).');
-      return;
-    }
-
-    // Org/identity are derived from the token server-side; no email param needed.
-    const response = await fetch(`${API_BASE}/policy`, { headers });
-
-    if (isAuthFailure(response.status)) {
-      await handleAuthFailure(response.status, 'Policy sync');
-      return;
-    }
-
-    // Any other non-2xx is a FAILED sync. Keep the last-known-good policy rather
-    // than overwriting enforcement with an empty/error payload (a security-gating
-    // response must never silently degrade to "allow everything").
-    if (!response.ok) {
-      console.warn('[heLLM background] Policy sync failed:', response.status, '— keeping last-known-good.');
-      return;
-    }
-
-    const data = await response.json();
-
+    const data = await authedFetch('/policy');
     await chrome.storage.local.set({
-      hellm_rules:     data.rules || [],
-      hellm_llms:      data.llms  || [],
-      hellm_last_sync: Date.now()
+      [KEYS.RULES]:     data.rules || [],
+      [KEYS.LLMS]:      data.llms  || [],
+      [KEYS.LAST_SYNC]: Date.now(),
     });
-
     console.log('[heLLM background] Policy synced — rules:', data.rules?.length);
   } catch (e) {
-    console.error('[heLLM background] Policy fetch error:', e);
+    // Any failure is a FAILED sync: keep the last-known-good policy rather than
+    // overwriting enforcement with an empty payload. A dead session has already
+    // been ended by authedFetch/ensureRegistered.
+    if (e instanceof BackendError || e instanceof RegisterError) {
+      console.warn('[heLLM background] Policy sync failed:', e.message, '— keeping last-known-good.');
+    } else {
+      console.error('[heLLM background] Policy fetch error:', e);
+    }
   }
 }
 
 // ── Report violation ──────────────────────────────────────────────────────────
 async function reportViolation(payload) {
-  const [headers, stored] = await Promise.all([
-    getAuthHeaders(),
-    chrome.storage.local.get(['hellm_user_email', 'hellm_user_name']),
-  ]);
+  const stored = await chrome.storage.local.get([KEYS.USER_EMAIL, KEYS.USER_NAME]);
 
   const body = {
     keyword:           payload.keyword,
@@ -107,37 +89,23 @@ async function reportViolation(payload) {
     original_snippet:  payload.original_snippet  || null,
     redacted_snippet:  payload.redacted_snippet  || null,
     timestamp:         payload.timestamp         || null,
-    user_email:        payload.user_email        || stored.hellm_user_email || null,
-    user_name:         payload.user_name         || stored.hellm_user_name  || null,
+    user_email:        payload.user_email        || stored[KEYS.USER_EMAIL] || null,
+    user_name:         payload.user_name         || stored[KEYS.USER_NAME]  || null,
   };
 
-  // /api/violations now requires auth and derives the reporter + org from the token.
-  // Without a token the POST would 401 and the audit event would be lost silently,
-  // so skip and let the popup prompt re-authentication instead of firing blind.
-  if (!headers.Authorization) {
-    console.warn('[heLLM background] No auth token — violation not reported (login required).');
-    return;
-  }
-
-  console.log('[heLLM background] Reporting violation:', body.keyword,
-    '| user:', body.user_email || 'anonymous');
+  console.log('[heLLM background] Reporting violation:', body.keyword, '| user:', body.user_email || 'anonymous');
 
   try {
-    const res = await fetch(`${API_BASE}/violations`, {
+    // The reporter and org come from the token server-side. With no session,
+    // authedFetch registers the device first (personal workspace) rather than
+    // firing blind or dropping the event.
+    await authedFetch('/violations', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...headers,
-      },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
-    if (isAuthFailure(res.status)) {
-      await handleAuthFailure(res.status, 'Violation report');
-    } else if (!res.ok) {
-      console.warn('[heLLM background] Violation report failed:', res.status);
-    }
   } catch (e) {
-    console.error('[heLLM background] Violation report error:', e);
+    console.warn('[heLLM background] Violation report failed:', e.message);
   }
 }
 
@@ -210,7 +178,32 @@ function matchLlm(url, llms) {
 }
 
 // ── Message router ────────────────────────────────────────────────────────────
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  // ── Transfer flow (ported from Bearer; no UI yet, see TRANSFER_REQUEST) ──
+  if (msg.type === MSG.CAPTURE_REQUEST) {
+    handleCaptureRequest(sender, msg).then(sendResponse);
+    return true;
+  }
+  if (msg.type === MSG.TRANSFER_REQUEST) {
+    handleTransferRequest(msg, sender)
+      .then(sendResponse)
+      .catch((err) => sendResponse({ ok: false, error: err?.message || 'internal_error' }));
+    return true;
+  }
+  if (msg.type === MSG.CONTENT_READY) {
+    sendResponse({ ok: true });
+    handleContentReady(sender);
+    return false;
+  }
+  if (msg.type === MSG.FOCUS_TAB) {
+    handleFocusTab(msg).then(sendResponse);
+    return true;
+  }
+  if (msg.type === MSG.ESTIMATE_BUDGETS) {
+    sendResponse(handleEstimateBudgets(msg));
+    return false;
+  }
+
   if (msg.type === 'GET_POLICY') {
     console.log('[heLLM background] GET_POLICY requested.');
     chrome.storage.local.get(['hellm_rules', 'hellm_llms'], (data) => {
@@ -302,32 +295,8 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
 
 // ── Context menu — right-click scan ──────────────────────────────────────────
 
-function isRegexPattern(keyword) {
-  return /[\\^$.|?*+()[\]{}]/.test(keyword);
-}
-
-function scanText(text, rules) {
-  const matches = [];
-  for (const rule of rules) {
-    try {
-      const pattern = isRegexPattern(rule.keyword)
-        ? new RegExp(rule.keyword, 'gi')
-        : new RegExp(rule.keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
-
-      const found = text.match(pattern);
-      if (found && found.length > 0) {
-        matches.push({
-          rule:     { keyword: rule.keyword, action: rule.action, label: rule.label || rule.keyword },
-          count:    found.length,
-          examples: found.slice(0, 3),
-        });
-      }
-    } catch (e) {
-      console.warn('[heLLM] Regex error for rule:', rule.keyword, e.message);
-    }
-  }
-  return matches;
-}
+// Scanner shared with the transfer policy check (lib/transfer-policy.js).
+const scanText = scanWithRules;
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId !== 'hellm-scan') return;
@@ -347,6 +316,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 chrome.runtime.onInstalled.addListener(async () => {
   console.log('[heLLM background] Extension installed.');
   await autoSetUserEmail();
+  await bootRegister('onInstalled');
   fetchAndStorePolicy().catch(console.warn);
   chrome.alarms.create('hellm_policy_sync', { periodInMinutes: 1 });
   chrome.contextMenus.create({
@@ -359,6 +329,7 @@ chrome.runtime.onInstalled.addListener(async () => {
 chrome.runtime.onStartup.addListener(async () => {
   console.log('[heLLM background] Extension startup.');
   await autoSetUserEmail();
+  await bootRegister('onStartup');
   fetchAndStorePolicy().catch(console.warn);
 });
 
@@ -371,3 +342,331 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 
 // Fetch immediately on service worker activation
 fetchAndStorePolicy().catch(console.warn);
+
+// ═════════════════════════════════════════════════════════════════════════════
+// Conversation transfer (ported from Bearer's background)
+//
+// No UI ships yet. Until the FAB is ported, drive it from a page's DevTools
+// console with the extension's content-script context selected:
+//
+//   chrome.runtime.sendMessage({ type: 'TRANSFER_REQUEST', capture: true,
+//                                target_platforms: ['chatgpt'] }, console.log)
+//
+// or, from the service-worker console:
+//
+//   await hellmTransfer.run({ target_platforms: ['chatgpt'] })   // active tab
+//
+// Pipeline, once per request:
+//   capture (content script) → envelope → POST /api/contexts
+//   → filterBySelected(options.selectedIndices)
+// then per target:
+//   → adapter.render(filtered, { refineHint })
+//   → DLP check against the org's rules (hard_block refuses; redact rewrites)
+//   → mode = rendered.length > SAFE_PASTE_LIMIT_CHARS[target] ? file : paste
+//   → tabs.create + pending entry + timeout
+//   → CONTENT_READY from the new tab → INJECT_REQUEST → finalize
+// Results reach the source tab as TRANSFER_RESULT and are written to
+// POST /api/transfers. Inject never submits.
+// ═════════════════════════════════════════════════════════════════════════════
+
+const TTAG = '[heLLM background][transfer]';
+
+// target tab.id → pending transfer. Every exit path goes through
+// finalizeTransfer so the map never leaks entries.
+const pendingTransfers = new Map();
+// session_id → { targets:Set, settled:Set } for multi-target requests.
+const broadcastSessions = new Map();
+
+async function safeSendToTab(tabId, message) {
+  try {
+    return await chrome.tabs.sendMessage(tabId, message);
+  } catch (err) {
+    return { ok: false, error: `content_script_unreachable: ${err.message}` };
+  }
+}
+
+// A service worker's runtime.sendMessage does not reach content scripts;
+// results go back to the source tab with tabs.sendMessage, plus a runtime
+// broadcast for extension pages.
+async function deliverToSourceAndBroadcast(sourceTabId, payload) {
+  if (typeof sourceTabId === 'number') {
+    chrome.tabs.sendMessage(sourceTabId, payload).catch(() => {});
+  }
+  try { await chrome.runtime.sendMessage(payload); } catch {}
+}
+
+async function recordTransfer(fields) {
+  try {
+    await createTransfer(fields);
+  } catch (err) {
+    console.error(TTAG, 'createTransfer failed:', err.message);
+  }
+}
+
+async function finalizeTransfer(tabId, result) {
+  const pending = pendingTransfers.get(tabId);
+  if (!pending) return;
+  clearTimeout(pending.timeout_id);
+  pendingTransfers.delete(tabId);
+
+  await recordTransfer({
+    context_id: pending.context_id,
+    source_platform: pending.source_platform,
+    target_platform: pending.target_platform,
+    status: result.ok ? 'success' : 'failed',
+    error_message: result.ok ? undefined : result.error || 'unknown_error',
+  });
+
+  await deliverToSourceAndBroadcast(pending.source_tab_id, {
+    type: MSG.TRANSFER_RESULT,
+    ok: result.ok,
+    error: result.ok ? undefined : result.error,
+    target_platform: pending.target_platform,
+    target_tab_id: tabId,
+    context_id: pending.context_id,
+    mode: pending.mode,
+    session_id: pending.session_id ?? null,
+  });
+
+  await settleBroadcast(pending.session_id, pending.target_platform, pending.source_tab_id, pending.context_id);
+}
+
+async function settleBroadcast(sessionId, target, sourceTabId, contextId) {
+  if (!sessionId) return;
+  const session = broadcastSessions.get(sessionId);
+  if (!session) return;
+  session.settled.add(target);
+  if (session.settled.size >= session.targets.size) {
+    broadcastSessions.delete(sessionId);
+    await deliverToSourceAndBroadcast(sourceTabId, { type: MSG.BROADCAST_COMPLETE, session_id: sessionId, context_id: contextId });
+  }
+}
+
+// ── CAPTURE ─────────────────────────────────────────────────────────────────
+async function captureTab(tab) {
+  if (!tab?.id || !tab.url) return { ok: false, error: 'no_source_tab' };
+  const platform = platformFromUrl(tab.url);
+  if (!platform) return { ok: false, error: 'Platform is not supported' };
+
+  const reply = await safeSendToTab(tab.id, { type: MSG.CAPTURE_FROM_TAB });
+  if (!reply || reply.ok !== true) return { ok: false, error: reply?.error || 'Capture failed' };
+  const messages = reply.messages ?? [];
+  if (messages.length === 0) return { ok: false, error: 'No messages captured' };
+
+  const envelope = buildEnvelope({ source_platform: platform, source_url: tab.url, messages, title: reply.title ?? null });
+  try {
+    const saved = await createContext({ source_platform: platform, raw_content: envelope });
+    return { ok: true, platform, context: saved, envelope, message_count: messages.length, source_tab_id: tab.id };
+  } catch (err) {
+    console.error(TTAG, 'createContext failed:', err.message);
+    return { ok: false, error: err.message || 'backend_request_failed' };
+  }
+}
+
+async function handleCaptureRequest(sender, msg = {}) {
+  const tab = sender?.tab ?? (msg.source_tab_id ? await chrome.tabs.get(msg.source_tab_id).catch(() => null) : null);
+  const r = await captureTab(tab);
+  return { type: MSG.CAPTURE_RESULT, ...r };
+}
+
+// ── ESTIMATE_BUDGETS ────────────────────────────────────────────────────────
+function handleEstimateBudgets({ envelope, selectedIndices, refineHint }) {
+  if (!envelope || !envelope.source_platform) return { ok: false, error: 'missing_envelope' };
+  let filtered;
+  try { filtered = filterBySelected(envelope, selectedIndices); } catch (err) { return { ok: false, error: `filter_failed: ${err.message}` }; }
+  const budgets = {};
+  for (const target of Object.keys(TARGET_CONTEXT)) {
+    if (target === envelope.source_platform) continue;
+    try {
+      const rendered = getAdapter(target)(filtered, { refineHint: refineHint || '' });
+      const tokens = estimateTokens(rendered);
+      budgets[target] = { tokens, status: getBudgetStatus(tokens, target), rendered_chars: rendered.length, mode: rendered.length > (SAFE_PASTE_LIMIT_CHARS[target] ?? Infinity) ? 'file' : 'paste' };
+    } catch (err) {
+      console.warn(TTAG, `budget render failed for ${target}: ${err.message}`);
+    }
+  }
+  return { ok: true, budgets };
+}
+
+// ── TRANSFER_REQUEST ────────────────────────────────────────────────────────
+// Accepts either a captured envelope + context_id, or `capture: true` to
+// capture the sender's tab (or `source_tab_id`) first.
+async function handleTransferRequest(msg, sender) {
+  const { target_platforms, options = {} } = msg;
+  if (!Array.isArray(target_platforms) || target_platforms.length === 0) {
+    return { ok: false, error: 'missing_target_platforms' };
+  }
+
+  let { context_id, source_platform, envelope } = msg;
+  let source_tab_id = sender?.tab?.id ?? msg.source_tab_id ?? null;
+
+  if (msg.capture || !envelope) {
+    const tab = sender?.tab ?? (source_tab_id ? await chrome.tabs.get(source_tab_id).catch(() => null) : null);
+    const cap = await captureTab(tab);
+    if (!cap.ok) return { ok: false, error: cap.error };
+    context_id = cap.context.id;
+    source_platform = cap.platform;
+    envelope = cap.envelope;
+    source_tab_id = cap.source_tab_id;
+  }
+  if (!context_id || !source_platform || !envelope) return { ok: false, error: 'missing_transfer_payload' };
+
+  for (const t of target_platforms) {
+    if (!TARGET_URLS[t]) return { ok: false, error: `unsupported_target: ${t}` };
+    if (t === source_platform) return { ok: false, error: 'Same source and target' };
+  }
+
+  let prepared;
+  try { prepared = filterBySelected(envelope, options.selectedIndices); } catch (err) { return { ok: false, error: `prepare_failed: ${err.message}` }; }
+  if ((prepared.conversation ?? []).length === 0) return { ok: false, error: 'No messages after filter' };
+
+  const { [KEYS.RULES]: rules = [] } = await chrome.storage.local.get(KEYS.RULES);
+  const sourceUrl = envelope.metadata?.source_url ?? null;
+
+  const isBroadcast = target_platforms.length > 1;
+  const session_id = isBroadcast ? crypto.randomUUID() : null;
+  if (session_id) broadcastSessions.set(session_id, { targets: new Set(target_platforms), settled: new Set() });
+
+  const launches = await Promise.all(target_platforms.map((target) =>
+    launchTransferForTarget({ target, prepared, options, context_id, source_platform, source_tab_id, session_id, isBroadcast, rules, sourceUrl })));
+
+  const anyOk = launches.some((l) => l.ok);
+  if (!anyOk && session_id) broadcastSessions.delete(session_id);
+
+  for (const l of launches) {
+    if (l.ok) continue;
+    await recordTransfer({ context_id, source_platform, target_platform: l.target_platform, status: l.blocked ? 'blocked' : 'failed', error_message: l.error || 'Launch failed' });
+    await deliverToSourceAndBroadcast(source_tab_id, {
+      type: MSG.TRANSFER_RESULT, ok: false, error: l.error || 'Launch failed', blocked: !!l.blocked,
+      target_platform: l.target_platform, target_tab_id: null, context_id, session_id: session_id ?? null,
+    });
+    await settleBroadcast(session_id, l.target_platform, source_tab_id, context_id);
+  }
+
+  return {
+    ok: anyOk,
+    transfer_started: anyOk,
+    context_id,
+    session_id,
+    target_tab_ids: launches.filter((l) => l.ok).map((l) => l.target_tab_id),
+    results: launches,
+  };
+}
+
+// DLP check on the rendered transcript. hard_block refuses (and reports);
+// redact rewrites; warn/silent_log report and allow.
+async function applyTransferPolicy(rendered, { rules, sourceUrl, source_platform, target }) {
+  const verdict = checkTransfer(rendered, rules);
+  if (verdict.matches.length === 0) return { text: rendered };
+  const top = verdict.matches.find((m) => m.rule.action === verdict.action) ?? verdict.matches[0];
+  reportViolation({
+    keyword: top.rule.keyword,
+    action: verdict.decision === 'block' ? 'hard_block' : verdict.action,
+    rule_type: top.rule.rule_type || 'keyword',
+    url: sourceUrl,
+    snippet: `[transfer ${source_platform} → ${target}] ${top.examples.join(', ')}`.slice(0, 1000),
+    original_snippet: verdict.action === 'redact' ? top.examples.join(', ') : null,
+    redacted_snippet: verdict.action === 'redact' ? '[REDACTED]' : null,
+  }).catch(() => {});
+  if (verdict.decision === 'block') {
+    const labels = verdict.matches.filter((m) => m.rule.action === 'hard_block').map((m) => m.rule.label || m.rule.keyword);
+    return { blocked: true, error: `Blocked by your organisation's policy: ${[...new Set(labels)].join(', ')}` };
+  }
+  return { text: verdict.text, action: verdict.action };
+}
+
+async function launchTransferForTarget({ target, prepared, options, context_id, source_platform, source_tab_id, session_id, isBroadcast, rules, sourceUrl }) {
+  let rendered;
+  try {
+    rendered = getAdapter(target)(prepared, { refineHint: options?.refineHint });
+  } catch (err) {
+    return { ok: false, target_platform: target, error: `Render failed: ${err.message}` };
+  }
+
+  const policy = await applyTransferPolicy(rendered, { rules, sourceUrl, source_platform, target });
+  if (policy.blocked) return { ok: false, blocked: true, target_platform: target, error: policy.error };
+  rendered = policy.text;
+
+  let tab;
+  try {
+    // In a broadcast only the first tab is active, so the user is not yanked around.
+    tab = await chrome.tabs.create({ url: TARGET_URLS[target], active: !isBroadcast });
+  } catch (err) {
+    return { ok: false, target_platform: target, error: `Cannot open target tab: ${err.message}` };
+  }
+
+  const timeout_id = setTimeout(() => {
+    console.warn(TTAG, `transfer to ${target} timed out (tab=${tab.id})`);
+    finalizeTransfer(tab.id, { ok: false, error: 'Ready timeout' });
+  }, READY_TIMEOUT_MS);
+
+  // Mode: above the target's composer cap the transcript goes as a .txt file
+  // with a short framing prompt in the composer; otherwise it is pasted.
+  const limit = SAFE_PASTE_LIMIT_CHARS[target] ?? Number.POSITIVE_INFINITY;
+  const mode = rendered.length > limit ? 'file' : 'paste';
+  let framingText = null;
+  let filename = null;
+  if (mode === 'file') {
+    const sourceLabel = SOURCE_LABELS[source_platform] ?? source_platform;
+    filename = `hellm-from-${source_platform}-${new Date().toISOString().slice(0, 10)}.txt`;
+    framingText = `Attached is prior conversation context from ${sourceLabel}. Please read it and continue the conversation from where it left off.`;
+    const hint = options?.refineHint?.trim?.();
+    if (hint) framingText += `\n\nAdditional instruction: ${hint}`;
+  }
+
+  pendingTransfers.set(tab.id, {
+    context_id, source_platform, source_tab_id, target_platform: target,
+    content: rendered, mode, filename, framingText, timeout_id, started_at: Date.now(), session_id,
+  });
+  console.log(TTAG, `started ${source_platform} → ${target} (tab=${tab.id}, ${rendered.length} chars, mode=${mode})`);
+  return { ok: true, target_platform: target, target_tab_id: tab.id, mode, policy_action: policy.action ?? null };
+}
+
+// ── CONTENT_READY → INJECT_REQUEST ──────────────────────────────────────────
+async function handleContentReady(sender) {
+  const tabId = sender?.tab?.id;
+  if (!tabId) return;
+  const pending = pendingTransfers.get(tabId);
+  if (!pending) return;
+
+  clearTimeout(pending.timeout_id);
+  pending.timeout_id = setTimeout(() => finalizeTransfer(tabId, { ok: false, error: 'Inject timeout' }), INJECT_TIMEOUT_MS);
+
+  let reply;
+  try {
+    reply = await chrome.tabs.sendMessage(tabId, {
+      type: MSG.INJECT_REQUEST,
+      content: pending.content, mode: pending.mode, filename: pending.filename, framingText: pending.framingText,
+    });
+  } catch (err) {
+    return finalizeTransfer(tabId, { ok: false, error: `inject_send_failed: ${err.message}` });
+  }
+  finalizeTransfer(tabId, reply?.ok ? { ok: true } : { ok: false, error: reply?.error || 'Inject failed' });
+}
+
+async function handleFocusTab({ tab_id }) {
+  if (!tab_id) return { ok: false, error: 'missing_tab_id' };
+  try {
+    const t = await chrome.tabs.get(tab_id);
+    await chrome.tabs.update(tab_id, { active: true });
+    if (t?.windowId !== undefined) await chrome.windows.update(t.windowId, { focused: true });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  if (pendingTransfers.has(tabId)) {
+    finalizeTransfer(tabId, { ok: false, error: 'Tab closed before inject' });
+  }
+});
+
+// Service-worker console helper (temporary, until the FAB is ported).
+globalThis.hellmTransfer = {
+  async run({ target_platforms, tab_id, options } = {}) {
+    let tab = tab_id ? await chrome.tabs.get(tab_id) : (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
+    return handleTransferRequest({ capture: true, target_platforms, options, source_tab_id: tab?.id }, { tab });
+  },
+  pending: () => Array.from(pendingTransfers.entries()),
+};

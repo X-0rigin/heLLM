@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "node build.mjs dev",
-    "build": "node build.mjs production"
+    "build": "node build.mjs production",
+    "test": "node --test \"test/**/*.test.js\""
   },
   "devDependencies": {
     "esbuild": "^0.25.0",

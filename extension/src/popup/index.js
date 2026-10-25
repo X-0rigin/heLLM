@@ -1,7 +1,9 @@
+import { API_BASE, CONSOLE_URL } from '../lib/config.js';
+import { KEYS } from '../lib/storage.js';
+import { buildLoginRequest, applyLoginResponse, signOut } from '../lib/session.js';
+
 var STORAGE_KEY = 'hellm_enabled';
-var TOKEN_KEY   = 'hellm_token';
-var API_BASE    = __API_BASE__;
-var CONSOLE_URL = __CONSOLE_URL__;
+var TOKEN_KEY   = KEYS.TOKEN;
 
 var LLM_MAP = {
   'claude.ai':             { name: 'Claude',     favicon: 'https://claude.ai/favicon.ico' },
@@ -159,16 +161,20 @@ function setupLogin() {
     errEl.textContent = '';
 
     try {
+      // The login also claims this install's device: the request carries the
+      // device_id and the current token as proof of possession (lib/session.js).
+      var reqSpec = await buildLoginRequest({ email: email, password: password });
       var res = await fetch(API_BASE + '/auth/login', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email, password: password, source: 'extension' })
+        headers: reqSpec.headers,
+        body: JSON.stringify(reqSpec.body)
       });
       var data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Login failed');
 
-      await chrome.storage.local.set({ hellm_token: data.token, hellm_user_email: email });
-      await chrome.storage.local.remove('hellm_auth_error');
+      // Password token replaces the device token; a refused claim rotates the
+      // device id so this browser becomes a fresh anonymous device later.
+      await applyLoginResponse(data, { email: email });
       chrome.runtime.sendMessage({ type: 'REFETCH_POLICY' });
 
       var check = await validateToken(data.token);
@@ -259,7 +265,10 @@ function setupPasswordChange() {
 
 function setupSignOut() {
   document.getElementById('signout-btn').addEventListener('click', async function () {
-    await chrome.storage.local.remove([TOKEN_KEY, 'hellm_user_email', 'hellm_user_name', 'hellm_user_org', 'hellm_auth_error']);
+    // Clears the session and rotates the device id (flow 4); the background
+    // registers the browser as a new anonymous device on its next sync.
+    await signOut();
+    chrome.runtime.sendMessage({ type: 'REFETCH_POLICY' });
     await showLoggedOut();
     document.getElementById('login-email').value = '';
   });
@@ -412,7 +421,9 @@ async function initMain(user) {
   setupSignOut();
 
   var token = await getToken();
-  if (token) {
+  var kindStore = await chrome.storage.local.get(KEYS.AUTH_KIND);
+  var isDevice = token && kindStore[KEYS.AUTH_KIND] === 'device';
+  if (token && !isDevice) {
     var check = await validateToken(token);
     if (check.user) { initMain(check.user); return; }
     if (check.authFailed) {
@@ -423,7 +434,11 @@ async function initMain(user) {
   }
 
   await showLoggedOut();
-  if (token && check && check.unreachable) {
+  if (isDevice) {
+    document.getElementById('login-title').textContent = 'Protected';
+    document.getElementById('login-subtitle').textContent =
+      'Personal protection is active on this device. Sign in to join your organisation.';
+  } else if (token && check && check.unreachable) {
     document.getElementById('login-subtitle').textContent =
       'Cannot reach heLLM right now. Protection continues with the last synced policy.';
   }
@@ -452,7 +467,7 @@ async function initMain(user) {
   if (email) {
     document.getElementById('login-email').value = email;
     var storedErr = await chrome.storage.local.get('hellm_auth_error');
-    if (!storedErr.hellm_auth_error && !(token && check && check.unreachable)) {
+    if (!storedErr.hellm_auth_error && !isDevice && !(token && check && check.unreachable)) {
       document.getElementById('login-title').textContent = 'Welcome back';
       document.getElementById('login-subtitle').textContent = email;
     }

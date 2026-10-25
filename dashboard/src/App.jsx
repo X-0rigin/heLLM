@@ -17,6 +17,7 @@ import SearchPage from './pages/Search'
 import Groups from './pages/Groups'
 import GroupDetail from './pages/GroupDetail'
 import Notifications from './pages/Notifications'
+import CarryAccess from './pages/CarryAccess'
 import AuthCallback from './pages/AuthCallback'
 
 function Protected({ children }) {
@@ -72,6 +73,9 @@ export default function App() {
             } />
             <Route path="/violations" element={
               <Protected><Layout><Violations /></Layout></Protected>
+            } />
+            <Route path="/carry-access" element={
+              <Protected><Layout><CarryAccess /></Layout></Protected>
             } />
             <Route path="/settings" element={
               <Protected><Layout><Settings /></Layout></Protected>

@@ -1,7 +1,7 @@
 import { NavLink } from 'react-router-dom'
 import {
   LayoutDashboard, Shield, Bot, Users, UsersRound, AlertTriangle,
-  Settings,
+  ArrowLeftRight, Settings,
 } from 'lucide-react'
 
 const NAV = [
@@ -11,6 +11,7 @@ const NAV = [
   { to: '/users',      label: 'Users',       icon: Users },
   { to: '/groups',     label: 'Groups',      icon: UsersRound },
   { to: '/violations', label: 'Violations',  icon: AlertTriangle },
+  { to: '/carry-access', label: 'Carry access', icon: ArrowLeftRight },
   { to: '/settings',   label: 'Settings',    icon: Settings },
 ]
 

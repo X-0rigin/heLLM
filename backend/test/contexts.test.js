@@ -41,6 +41,8 @@ before(async () => {
     ids.member = await user('m@a.test', 'employee', ids.org);   await member(ids.member, ids.org, 'employee');
     ids.other = await user('o@b.test', 'admin', ids.org2);      await member(ids.other, ids.org2, 'owner');
     ids.device = await user('device-aa@anonymous.hellm.invalid', 'employee', ids.org, 'device'); await member(ids.device, ids.org, 'employee');
+    // Carry is admin-controlled and off by default for team orgs (029)
+    await c.query(`INSERT INTO carry_access (org_id, enabled, scope) VALUES ($1, true, 'all'), ($2, true, 'all')`, [ids.org, ids.org2]);
   });
   adminTok    = signToken({ userId: ids.admin, email: 'admin@a.test', orgId: ids.org, role: 'admin' });
   memberTok   = signToken({ userId: ids.member, email: 'm@a.test', orgId: ids.org, role: 'employee' });

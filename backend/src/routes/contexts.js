@@ -13,8 +13,24 @@ const db = require('../db');
 const { requireRole } = require('../middleware/auth');
 const { perUserWriteLimiter } = require('../middleware/limiters');
 const { logEvent } = require('../services/audit');
+const { canCarry } = require('../services/carry');
 
 const router = express.Router();
+
+// Carry must be enabled for this identity by their org admin (device
+// identities on personal workspaces always pass).
+async function requireCarry(req, res, next) {
+  try {
+    const carry = await canCarry(req.user);
+    if (!carry.enabled) {
+      return res.status(403).json({ error: 'Carry is not enabled for your account', code: 'carry_disabled', source: carry.source });
+    }
+    next();
+  } catch (err) {
+    console.error('[contexts] carry check failed:', err.message);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+}
 const createLimiter = perUserWriteLimiter({ max: 120, what: 'context captures' });
 
 // Transcript bounds (a device identity is free to mint, so size is capped per
@@ -65,7 +81,7 @@ function envelopeProblem(body) {
 }
 
 // ── POST /api/contexts ────────────────────────────────────────────────────────
-router.post('/', createLimiter, async (req, res) => {
+router.post('/', createLimiter, requireCarry, async (req, res) => {
   const problem = envelopeProblem(req.body);
   if (problem) return res.status(400).json({ error: problem, code: 'validation_failed' });
 

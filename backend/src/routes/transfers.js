@@ -12,8 +12,22 @@ const db = require('../db');
 const { requireAuth } = require('../middleware/auth');
 const { perUserWriteLimiter } = require('../middleware/limiters');
 const { logEvent } = require('../services/audit');
+const { canCarry } = require('../services/carry');
 
 const router = express.Router();
+
+async function requireCarry(req, res, next) {
+  try {
+    const carry = await canCarry(req.user);
+    if (!carry.enabled) {
+      return res.status(403).json({ error: 'Carry is not enabled for your account', code: 'carry_disabled', source: carry.source });
+    }
+    next();
+  } catch (err) {
+    console.error('[transfers] carry check failed:', err.message);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+}
 const createLimiter = perUserWriteLimiter({ max: 240, what: 'transfers' });
 
 const STATUSES = ['pending', 'success', 'failed', 'blocked'];
@@ -32,7 +46,7 @@ function problem(body) {
   return null;
 }
 
-router.post('/', requireAuth, createLimiter, async (req, res) => {
+router.post('/', requireAuth, createLimiter, requireCarry, async (req, res) => {
   const err = problem(req.body);
   if (err) return res.status(400).json({ error: err, code: 'validation_failed' });
 

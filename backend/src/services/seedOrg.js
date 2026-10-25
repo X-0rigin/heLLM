@@ -59,7 +59,11 @@ const DEFAULT_LLMS = [
 // `client`: pass the client from db.withTransaction so the seed commits (or rolls
 // back) together with the organisation row. Without it the seed runs on the pool,
 // i.e. on other connections, which cannot see an uncommitted org row.
-async function seedOrg(orgId, { orgName, client } = {}) {
+//
+// `carryEnabled`: whether the new org may use Carry (transfers). Personal
+// workspaces pass true (device registration); team orgs default to false and
+// an admin enables Carry from the console.
+async function seedOrg(orgId, { orgName, client, carryEnabled = false } = {}) {
   if (!Number.isInteger(orgId) || orgId < 1) {
     throw new Error('seedOrg: orgId must be a positive integer');
   }
@@ -91,6 +95,14 @@ async function seedOrg(orgId, { orgName, client } = {}) {
      VALUES ($1, $2, '')
      ON CONFLICT (org_id) DO NOTHING`,
     [orgId, orgName || 'My Organisation']
+  );
+
+  // Carry access — one row per org
+  await q(
+    `INSERT INTO carry_access (org_id, enabled, scope)
+     VALUES ($1, $2, 'all')
+     ON CONFLICT (org_id) DO NOTHING`,
+    [orgId, !!carryEnabled]
   );
 }
 

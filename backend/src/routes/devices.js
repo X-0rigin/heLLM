@@ -156,7 +156,7 @@ router.post('/register', registerLimiter, async (req, res) => {
         [device_id, user.id, userAgent, extension_version ?? null]
       );
 
-      await seedOrg(org.id, { orgName: org.name, client });
+      await seedOrg(org.id, { orgName: org.name, client, carryEnabled: true });
 
       await logEvent({
         client, req,

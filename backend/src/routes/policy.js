@@ -1,6 +1,7 @@
 const express = require('express');
 const db = require('../db');
 const { requireAuth } = require('../middleware/auth');
+const { canCarry } = require('../services/carry');
 
 const router = express.Router();
 
@@ -70,7 +71,11 @@ router.get('/', requireAuth, async (req, res) => {
     for (const r of groupRules)         merged.set(r.keyword, r);
     for (const r of userRulesRes.rows)  merged.set(r.keyword, r);
 
-    res.json({ rules: Array.from(merged.values()), llms: llmsResult.rows });
+    // Whether this identity may use Carry (transfers); the extension gates the
+    // transfer flow on it. Never defaults to allowed for a team org.
+    const carry = await canCarry(req.user);
+
+    res.json({ rules: Array.from(merged.values()), llms: llmsResult.rows, carry });
   } catch (err) {
     console.error('[policy]', err.message);
     res.status(500).json({ error: 'Internal server error' });

@@ -28,6 +28,7 @@ before(async () => {
     contextId = (await c.query(
       `INSERT INTO contexts (org_id, user_id, source_platform, raw_content) VALUES ($1, $2, 'claude', '{}') RETURNING id`, [ids.orgA, ids.a]
     )).rows[0].id;
+    await c.query(`INSERT INTO carry_access (org_id, enabled, scope) VALUES ($1, true, 'all'), ($2, true, 'all')`, [ids.orgA, ids.orgB]);
   });
   tokA = signToken({ userId: ids.a, email: 'a@a.test', orgId: ids.orgA, role: 'employee' });
   tokB = signToken({ userId: ids.b, email: 'b@b.test', orgId: ids.orgB, role: 'employee' });

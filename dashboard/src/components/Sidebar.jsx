@@ -37,11 +37,12 @@ export default function Sidebar() {
         borderBottom: '1px solid var(--sidebar-border)',
         flexShrink: 0,
       }}>
-        <img
-          src="/hellm-logo.svg"
-          alt="heLLM"
-          style={{ height: 120, width: 'auto', objectFit: 'contain' }}
-        />
+        {/* hellm-logo.svg is a 1024×1024 canvas with the mark in a sub-region
+            (x 240–850, y 340–677). Crop to the mark with a viewBox instead of
+            scaling the padded canvas past the header height. */}
+        <svg viewBox="240 340 610 337" width={66} height={36} role="img" aria-label="heLLM">
+          <image href="/hellm-logo.svg" x="0" y="0" width="1024" height="1024" />
+        </svg>
       </div>
 
       {/* Nav */}

@@ -21,6 +21,15 @@ const SOURCE_LABEL = {
   personal:     'Personal workspace',
 }
 
+// Canonical string of a configuration, for dirty detection.
+function snapshot(enabled, scope, groupIds, userIds) {
+  return JSON.stringify({
+    enabled, scope,
+    g: scope === 'groups' ? [...groupIds].sort((a, b) => a - b) : [],
+    u: scope === 'users'  ? [...userIds].sort((a, b) => a - b)  : [],
+  })
+}
+
 function fmtUpdated(date) {
   if (!date) return null
   const s = Math.floor((Date.now() - new Date(date).getTime()) / 1000)
@@ -86,8 +95,8 @@ function AccessBadge({ enabled }) {
 export default function CarryAccess() {
   const [loaded,   setLoaded]   = useState(false)
   const [saving,   setSaving]   = useState(false)
-  const [dirty,    setDirty]    = useState(false)
   const [toast,    setToast]    = useState(null)
+  const [saved,    setSaved]    = useState(null)   // last saved { enabled, scope, groupIds, userIds }
 
   const [enabled,  setEnabled]  = useState(false)
   const [scope,    setScope]    = useState('all')
@@ -111,8 +120,12 @@ export default function CarryAccess() {
     setUserIds(new Set(data.targets.users.map(u => u.id)))
     setResolved(data.resolved)
     setMeta({ updated_at: data.updated_at, updated_by: data.updated_by })
-    setDirty(false)
+    setSaved(snapshot(data.enabled, data.scope, data.targets.groups.map(g => g.id), data.targets.users.map(u => u.id)))
   }
+
+  // The page is dirty only when the current selection differs from what was
+  // last saved; re-clicking the active scope or re-toggling back is not a change.
+  const dirty = saved !== null && snapshot(enabled, scope, [...groupIds], [...userIds]) !== saved
 
   useEffect(() => {
     Promise.all([api.get('/carry-access'), api.get('/groups'), api.get('/users')])
@@ -125,11 +138,10 @@ export default function CarryAccess() {
       .finally(() => setLoaded(true))
   }, [])
 
-  const mark = (setter) => (v) => { setter(v); setDirty(true) }
   const toggleIn = (set, setter) => (id) => {
     const next = new Set(set)
     next.has(id) ? next.delete(id) : next.add(id)
-    setter(next); setDirty(true)
+    setter(next)
   }
 
   const handleSave = async () => {
@@ -193,13 +205,13 @@ export default function CarryAccess() {
                   against your rules before they leave.
                 </p>
               </div>
-              <Toggle checked={enabled} onChange={mark(setEnabled)} />
+              <Toggle checked={enabled} onChange={setEnabled} />
             </div>
           </div>
 
           <div className="card p-6" style={{ opacity: enabled ? 1 : 0.55 }}>
             <SectionHeading>Scope</SectionHeading>
-            <SegmentedPills options={SCOPES} value={scope} onChange={mark(setScope)} />
+            <SegmentedPills options={SCOPES} value={scope} onChange={setScope} />
 
             {scope === 'groups' && (
               <div className="mt-5">
@@ -233,7 +245,7 @@ export default function CarryAccess() {
             Resolved access · {allowedCount} of {resolved.length} members
           </SectionHeading>
           {dirty && (
-            <p className="text-[11px] mb-3" style={{ color: 'var(--color-warn-text)' }}>
+            <p className="text-[11px] mb-3" style={{ color: 'var(--t4)' }}>
               Showing the last saved configuration. Save to refresh this table.
             </p>
           )}
@@ -251,8 +263,8 @@ export default function CarryAccess() {
                 {resolved.map(r => (
                   <tr key={r.id} style={{ borderBottom: '1px solid var(--border-light, var(--border))' }}>
                     <td className="px-3 py-2.5">
-                      <p style={{ fontSize: 13, fontWeight: 600, color: 'var(--t1)', whiteSpace: 'nowrap' }}>{r.name || '—'}</p>
-                      <p style={{ fontSize: 11, color: 'var(--t4)' }}>{r.email}</p>
+                      <p style={{ fontSize: 13, fontWeight: 600, color: 'var(--t1)', whiteSpace: 'nowrap' }}>{r.name || r.email}</p>
+                      {r.name && <p style={{ fontSize: 11, color: 'var(--t4)' }}>{r.email}</p>}
                     </td>
                     <td className="px-3 py-2.5 text-xs capitalize" style={{ color: 'var(--t3)' }}>{r.role}</td>
                     <td className="px-3 py-2.5"><AccessBadge enabled={r.enabled} /></td>

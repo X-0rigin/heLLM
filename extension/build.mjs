@@ -24,11 +24,18 @@ if (!config) {
 const dist = 'dist'
 mkdirSync(dist, { recursive: true })
 
-// ── Bundle JS files ──────────────────────────────────────────────────────────
+// ── Bundle the three entry points ────────────────────────────────────────────
+// Each becomes one self-contained IIFE: MV3 content scripts cannot load ES
+// modules, and a single file per surface keeps the manifest unchanged.
 await build({
-  entryPoints: ['src/background.js', 'src/popup.js', 'src/content.js'],
+  entryPoints: {
+    background: 'src/background/index.js',
+    content:    'src/content/index.js',
+    popup:      'src/popup/index.js',
+  },
   outdir:   dist,
-  bundle:   false,
+  bundle:   true,
+  format:   'iife',
   define: {
     __API_BASE__:    JSON.stringify(config.API_BASE),
     __CONSOLE_URL__: JSON.stringify(config.CONSOLE_URL),
@@ -36,6 +43,8 @@ await build({
   platform: 'browser',
   target:   'chrome110',
   minify:   mode === 'production',
+  sourcemap: mode === 'dev' ? 'inline' : false,
+  logLevel: 'warning',
 })
 
 // ── Copy static files ────────────────────────────────────────────────────────

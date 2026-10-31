@@ -3,6 +3,7 @@ import { Copy, Check, RefreshCw, Clock } from 'lucide-react'
 import api from '../lib/api'
 import Modal from '../components/Modal'
 import { Toggle, SegmentedPills, Toast, SectionHeading } from '../components/Controls'
+import EnrolmentKeys from '../components/EnrolmentKeys'
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -311,6 +312,9 @@ export default function Settings() {
               ))}
             </div>
           </div>
+
+          {/* Enrolment */}
+          <EnrolmentKeys showToast={showToast} />
         </div>
 
         {/* ── Right column ── */}

@@ -4,7 +4,8 @@
 //   sub        user id as a string (standard claim)
 //   id         same user id as a number — kept alongside `sub` until every token
 //              issued before 2026-10-24 has expired, then dropped
-//   email, org_id, role, auth_kind ('password' | 'device'), can_access_console
+//   email, org_id, role, auth_kind ('password' | 'device' | 'enrolled'), can_access_console
+//   ekid       org_enrolment_keys.id for enrolled tokens
 //   did        devices.id for tokens minted via the device path (optional)
 //   iss        'hellm'
 //
@@ -28,11 +29,11 @@ const passwordTokenTtl = () => process.env.JWT_EXPIRES_IN || '7d';
 // maps to admin, and a device identity is always `employee`, so under old code it
 // can never pass an admin gate. Drop this mapping together with migration 028.
 function legacyRoleClaim(role, authKind) {
-  if (authKind === 'device') return 'employee';
+  if (authKind === 'device' || authKind === 'enrolled') return 'employee';
   return role === 'owner' ? 'admin' : role;
 }
 
-function signToken({ userId, email, orgId, role, authKind = 'password', canAccessConsole = false, deviceRowId = null }) {
+function signToken({ userId, email, orgId, role, authKind = 'password', canAccessConsole = false, deviceRowId = null, enrolmentKeyId = null }) {
   const claims = {
     sub:                String(userId),
     id:                 userId,
@@ -43,8 +44,9 @@ function signToken({ userId, email, orgId, role, authKind = 'password', canAcces
     can_access_console: !!canAccessConsole,
   };
   if (deviceRowId) claims.did = deviceRowId;
+  if (enrolmentKeyId) claims.ekid = enrolmentKeyId;
   return jwt.sign(claims, process.env.JWT_SECRET, {
-    expiresIn: authKind === 'device' ? DEVICE_TOKEN_TTL : passwordTokenTtl(),
+    expiresIn: authKind === 'device' || authKind === 'enrolled' ? DEVICE_TOKEN_TTL : passwordTokenTtl(),
     issuer: ISSUER,
   });
 }

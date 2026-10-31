@@ -9,6 +9,8 @@ const { seedOrg } = require('../services/seedOrg');
 const { signToken, verifyTokenSignatureOnly } = require('../services/tokens');
 const { emailProblem } = require('../services/validation');
 const { logEvent } = require('../services/audit');
+const { claimForLogin, claimForEnrolment } = require('../services/deviceClaim');
+const { hashKey } = require('../services/enrolmentKeys');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -216,46 +218,7 @@ router.post('/login', loginLimiter, async (req, res) => {
       await client.query('UPDATE users SET last_login_at = NOW() WHERE id = $1', [user.id]);
       if (!claim) return { did: null };
 
-      const { rows: [d] } = await client.query(
-        `SELECT d.id, d.user_id, d.revoked_at, holder.auth_kind AS holder_kind
-           FROM devices d
-           JOIN users holder ON holder.id = d.user_id
-          WHERE d.device_id = $1
-          FOR UPDATE OF d`,
-        [claim.deviceId]
-      );
-      if (!d) {
-        return { error: { status: 404, code: 'device_not_found', message: 'Unknown device' } };
-      }
-      if (d.revoked_at) {
-        return { error: { status: 403, code: 'device_revoked', message: 'This device has been revoked' } };
-      }
-      // Proof of possession: the presented token must belong to the identity the
-      // device is currently attributed to.
-      if (d.user_id !== claim.proofSub) {
-        return { error: { status: 403, code: 'device_not_held', message: 'The presented token does not hold this device' } };
-      }
-      // Already attributed to a different password user: never re-point. The
-      // extension rotates its device_id and registers afresh.
-      if (d.holder_kind === 'password' && d.user_id !== user.id) {
-        return { did: null, claimed: false, rotate: true };
-      }
-      await client.query('UPDATE devices SET user_id = $1, last_seen_at = NOW() WHERE id = $2', [user.id, d.id]);
-      if (d.holder_kind === 'device') {
-        // The anonymous identity is unreachable from now on (register answers
-        // login_required for this device); mark it inactive so it stops counting
-        // as an active member and the cleanup job can reclaim its workspace.
-        await client.query(`UPDATE users SET status = 'inactive' WHERE id = $1 AND auth_kind = 'device'`, [d.user_id]);
-      }
-      if (d.user_id !== user.id) {
-        await logEvent({
-          client, req,
-          orgId: user.org_id, userId: user.id,
-          eventType: 'device.claimed', resourceType: 'device', resourceId: d.id,
-          details: { device_row_id: d.id, from_user_id: d.user_id },
-        });
-      }
-      return { did: d.id, claimed: true, rotate: false };
+      return claimForLogin(client, req, user, claim);
     });
 
     if (outcome.error) {
@@ -278,6 +241,127 @@ router.post('/login', loginLimiter, async (req, res) => {
     console.error('[auth] Login error:', err.message);
     console.error('[auth] Stack:', err.stack);
     res.status(500).json({ error: 'Internal server error', detail: err.message });
+  }
+});
+
+// ── POST /api/auth/enrol ──────────────────────────────────────────────────────
+// Managed Chrome profiles (docs/SCHEMA-MAPPING.md §3.5). Unauthenticated: the
+// enrolment key is the credential. The email is asserted by the client and the
+// key is readable on every managed machine, so this proves "a managed browser of
+// this org", not "this person": enrolled tokens never pass a role gate
+// (requireRole), and revoking the key kills them on the next request.
+// Never creates a user.
+const limit = (name, fallback) => () => Number(process.env[name] || fallback);
+const enrolIpLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: limit('ENROL_IP_LIMIT', 600), // a whole office can share one NAT address
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many enrolment attempts. Please try again later.', code: 'rate_limited' },
+});
+const enrolKeyLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: limit('ENROL_KEY_LIMIT', 3000),
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => `ek:${hashKey(String(req.body?.enrolment_key ?? ''))}`,
+  message: { error: 'Too many enrolment attempts. Please try again later.', code: 'rate_limited' },
+});
+
+router.post('/enrol', enrolIpLimiter, enrolKeyLimiter, async (req, res) => {
+  const { enrolment_key, email, device_id } = req.body || {};
+  if (typeof enrolment_key !== 'string' || !enrolment_key || enrolment_key.length > 200) {
+    return res.status(400).json({ error: 'enrolment_key is required', code: 'validation_failed' });
+  }
+  if (typeof email !== 'string' || !email || email.length > 254) {
+    return res.status(400).json({ error: 'email is required', code: 'validation_failed' });
+  }
+  if (typeof device_id !== 'string' || !UUID_RE.test(device_id)) {
+    return res.status(400).json({ error: 'device_id must be a UUID', code: 'invalid_device_id' });
+  }
+  const cleanEmail = email.toLowerCase().trim();
+
+  // Optional proof of possession, needed only to claim an anonymous device.
+  let proofSub = null;
+  const header = req.headers.authorization || '';
+  if (header.startsWith('Bearer ')) {
+    try {
+      const p = verifyTokenSignatureOnly(header.slice(7));
+      proofSub = Number(p.sub ?? p.id);
+    } catch { proofSub = null; }
+  }
+
+  try {
+    const invalidKey = { status: 403, body: { error: 'This enrolment key is not valid', code: 'enrol_invalid_key' } };
+    const result = await db.withTransaction(async (client) => {
+      const { rows: [key] } = await client.query(
+        `SELECT id, org_id, revoked_at FROM org_enrolment_keys WHERE key_hash = $1`,
+        [hashKey(enrolment_key)]
+      );
+      if (!key) {
+        console.warn('[auth] enrol with an unknown key');
+        return invalidKey;
+      }
+      if (key.revoked_at) {
+        await logEvent({
+          client, req, orgId: key.org_id,
+          eventType: 'enrol.revoked_key', resourceType: 'enrolment_key', resourceId: key.id,
+          details: { email: cleanEmail },
+        });
+        return invalidKey;
+      }
+
+      const { rows: [user] } = await client.query(
+        `SELECT u.id, u.email, u.name, u.org_id, COALESCE(m.role, u.role) AS role, o.name AS org_name
+           FROM users u
+           JOIN organisations o ON o.id = u.org_id
+           LEFT JOIN memberships m ON m.user_id = u.id AND m.org_id = u.org_id
+          WHERE u.email = $1 AND u.org_id = $2 AND u.status = 'active' AND u.auth_kind = 'password'`,
+        [cleanEmail, key.org_id]
+      );
+      if (!user) {
+        await logEvent({
+          client, req, orgId: key.org_id,
+          eventType: 'enrol.unknown_email', resourceType: 'enrolment_key', resourceId: key.id,
+          details: { email: cleanEmail },
+        });
+        return { status: 403, body: { error: 'This account is not part of the organisation', code: 'enrol_unknown_email' } };
+      }
+
+      const outcome = await claimForEnrolment(client, req, user, {
+        deviceId: device_id,
+        proofSub,
+        userAgent: (req.headers['user-agent'] || '').slice(0, 500) || null,
+      });
+      if (outcome.error) {
+        return { status: outcome.error.status, body: { error: outcome.error.message, code: outcome.error.code } };
+      }
+
+      await client.query('UPDATE users SET last_login_at = NOW() WHERE id = $1', [user.id]);
+      await logEvent({
+        client, req, orgId: key.org_id, userId: user.id,
+        eventType: 'enrol.succeeded', resourceType: 'enrolment_key', resourceId: key.id,
+        details: { device_row_id: outcome.did },
+      });
+
+      return {
+        status: 200,
+        body: {
+          token: signToken({
+            userId: user.id, email: user.email, orgId: user.org_id, role: user.role,
+            authKind: 'enrolled', deviceRowId: outcome.did, enrolmentKeyId: key.id,
+          }),
+          auth_kind: 'enrolled',
+          user: { id: user.id, email: user.email, name: user.name },
+          org: { id: user.org_id, name: user.org_name },
+          device: { claimed: !!outcome.claimed, rotate_device_id: !!outcome.rotate },
+        },
+      };
+    });
+    res.status(result.status).json(result.body);
+  } catch (err) {
+    console.error('[auth] enrol failed:', err.message);
+    res.status(500).json({ error: 'Internal server error' });
   }
 });
 
@@ -313,7 +397,9 @@ router.get('/me', requireAuth, async (req, res) => {
       status: row.status,
       created_at: row.created_at,
       password_needs_reset: row.password_needs_reset,
-      can_access_console: row.can_access_console,
+      // An enrolled session never reaches the console, whatever the user's flag says.
+      can_access_console: req.user.auth_kind === 'enrolled' ? false : row.can_access_console,
+      auth_kind: req.user.auth_kind,
       org_name: orgName,
       trial_ends_at: row.trial_ends_at || null,
       subscription_status: row.subscription_status || null,
@@ -342,6 +428,9 @@ router.patch('/me', requireAuth, async (req, res) => {
   if (new_password) {
     if (req.user.auth_kind === 'device') {
       return res.status(400).json({ error: 'A device identity has no password' });
+    }
+    if (req.user.auth_kind === 'enrolled') {
+      return res.status(400).json({ error: 'A managed session cannot change the password' });
     }
     if (!current_password) return res.status(400).json({ error: 'current_password is required to set a new password' });
     if (typeof new_password !== 'string' || new_password.length < 6) {

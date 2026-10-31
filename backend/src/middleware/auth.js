@@ -30,11 +30,15 @@ const IDENTITY_SQL = `
          o.plan      AS org_plan,
          d.id        AS device_row_id,
          d.user_id   AS device_user_id,
-         d.revoked_at AS device_revoked_at
+         d.revoked_at AS device_revoked_at,
+         k.id        AS enrolment_key_id,
+         k.org_id    AS enrolment_key_org_id,
+         k.revoked_at AS enrolment_key_revoked_at
     FROM users u
     LEFT JOIN organisations o ON o.id = COALESCE($2::int, u.org_id)
     LEFT JOIN memberships   m ON m.user_id = u.id AND m.org_id = o.id
     LEFT JOIN devices       d ON d.id = $3::int
+    LEFT JOIN org_enrolment_keys k ON k.id = $4::int
    WHERE u.id = $1`;
 
 async function requireAuth(req, res, next) {
@@ -57,10 +61,12 @@ async function requireAuth(req, res, next) {
   }
   const tokenOrgId = Number.isInteger(payload.org_id) ? payload.org_id : null;
   const did        = Number.isInteger(payload.did) ? payload.did : null;
+  const enrolled   = payload.auth_kind === 'enrolled';
+  const ekid       = enrolled && Number.isInteger(payload.ekid) ? payload.ekid : null;
 
   let row;
   try {
-    ({ rows: [row] } = await db.query(IDENTITY_SQL, [userId, tokenOrgId, did]));
+    ({ rows: [row] } = await db.query(IDENTITY_SQL, [userId, tokenOrgId, did, ekid]));
   } catch (err) {
     console.error('[auth] identity lookup failed:', err.message);
     return res.status(500).json({ error: 'Internal server error' });
@@ -89,6 +95,10 @@ async function requireAuth(req, res, next) {
       return deny(res, identityDenialStatus(), 'device_revoked', 'This device has been revoked');
     }
   }
+  // Enrolled tokens live only as long as the key that minted them.
+  if (enrolled && (!row.enrolment_key_id || row.enrolment_key_revoked_at || row.enrolment_key_org_id !== row.org_id)) {
+    return deny(res, identityDenialStatus(), 'enrolment_revoked', 'This managed session is no longer valid');
+  }
 
   req.user = {
     id:                 row.id,
@@ -102,7 +112,7 @@ async function requireAuth(req, res, next) {
     org_kind:           row.org_kind ?? null,
     plan:               row.org_plan ?? null,
     can_access_console: !!row.can_access_console,
-    auth_kind:          row.auth_kind,
+    auth_kind:          enrolled ? 'enrolled' : row.auth_kind,
     did,
   };
   next();
@@ -121,7 +131,9 @@ function requireRole(...allowedRoles) {
       return res.status(500).json({ error: 'Authorization misconfigured' });
     }
     const { role, org_kind, auth_kind } = req.user;
-    if (auth_kind === 'device') {
+    // Enrolled sessions assert their email rather than prove it, so whatever the
+    // user's role, they never pass a role gate. Admins sign in with a password.
+    if (auth_kind === 'device' || auth_kind === 'enrolled') {
       return deny(res, 403, 'forbidden', 'Forbidden: insufficient privileges');
     }
     let allowed = allowedRoles.includes(role);

@@ -435,6 +435,45 @@ demote the signup account via `PATCH /api/users/:id` and nothing updates
 active admin ends with no owner; `requireRole('admin')` keeps working for its admins
 and the console should surface the gap.
 
+### 3.5 Managed enrolment (added 2026-10-31, migration 030)
+
+An employee on a managed Chrome profile is signed in with no password prompt:
+`POST /api/auth/enrol {enrolment_key, email, device_id}`. This adds a third session
+kind to the model in 3.2. Where it differs from 3.2:
+
+- **`auth_kind = 'enrolled'` is a property of the session, not of the user.** It lives
+  in the token. `users.auth_kind` stays `password`, its CHECK is unchanged, and
+  `req.user.auth_kind` reports `enrolled` for these tokens.
+- **The credential proves less than a password.** The key is readable on every managed
+  machine and the email comes from the client (`chrome.identity`), so a key holder can
+  name any active user of that org. An enrolled session is "a managed browser of this
+  org", not "this person". Consequences, all enforced server-side:
+  - `requireRole` denies enrolled sessions on every role-gated route, even for an
+    admin's email. `/api/auth/me` reports `can_access_console: false`, and password
+    change is refused. Admins sign in with a password.
+  - The token's `ekid` ties it to its key. `requireAuth` refuses it on the next request
+    once that key is revoked (`enrolment_revoked`; status follows
+    `AUTH_IDENTITY_DENIAL_403`).
+  - Tokens live 1 day, like device tokens, and the extension renews them by re-enrolling.
+  - **Residual risk, accepted for now:** a key holder can report violations under a
+    colleague's name and read that colleague's own contexts by id. Closing it needs a
+    verified identity, such as Google OIDC or `chrome.enterprise` attestation.
+- **The claim still requires proof of possession.** Taking a device from an anonymous
+  identity needs the current device token (`device_token_required`, `device_not_held`):
+  the key proves org membership, not possession of that browser. An unseen `device_id`
+  is attributed directly. A device held by another password user is not re-pointed and
+  the response says to rotate. Login and enrolment share `services/deviceClaim.js`.
+- **Global-unique exception:** `org_enrolment_keys.key_hash` is the third exception to
+  rule 12, because it is resolved before the tenant is known.
+- A revoked key and an unknown key give the same `403 enrol_invalid_key`. An unknown,
+  inactive or other-org email gives `403 enrol_unknown_email`, is audited, and never
+  creates a user.
+- Limiters: per IP (`ENROL_IP_LIMIT`, default 600/hour, high because an office shares
+  one NAT address) and per key (`ENROL_KEY_LIMIT`, default 3000/hour).
+- Extension: when a managed key is present it never registers an anonymous device, so a
+  refused enrolment cannot silently drop an employee into a personal workspace with the
+  default policy. It keeps last-known-good and shows the login screen.
+
 ---
 
 ## 4. Routes that exist only in Bearer
@@ -509,6 +548,7 @@ Rules for every file, because of how `run.js` behaves:
 | 025 | `025_audit_logs.sql` | *(shipped 2026-10-24)* Create `audit_logs` with `SERIAL` id, `org_id INTEGER NOT NULL ON DELETE CASCADE` (tenant-less events go to the application log, not this table), `user_id INTEGER ON DELETE SET NULL`, `resource_id TEXT` (mixed integer/uuid resources), `details JSONB`, `ip_address INET`, `user_agent`, both indexes |
 | 026 | `026_contexts.sql` | *(shipped 2026-10-24)* Create `contexts` with `UUID id DEFAULT gen_random_uuid()` (built in on PG 13+; Railway provisions 15/16; ids are handed to the extension and should not be enumerable), `org_id INTEGER NOT NULL ON DELETE CASCADE`, `user_id INTEGER NULL ON DELETE SET NULL` (the row survives its author; the cleanup job in 3.2 deletes users), `source_platform` CHECK, `raw_content JSONB NOT NULL`, `processed_content JSONB`, both indexes |
 | 027 | `027_transfers.sql` | *(shipped 2026-10-24)* Create `transfers` with `UUID id DEFAULT gen_random_uuid()`, `org_id INTEGER NOT NULL ON DELETE CASCADE`, `user_id INTEGER NULL ON DELETE SET NULL`, `context_id UUID NOT NULL ON DELETE CASCADE`, `status` CHECK default `pending`, `error_message`, both indexes |
+| 030 | `030_org_enrolment_keys.sql` | *(shipped 2026-10-31)* Managed-enrolment keys, SHA-256 hash only; see §3.5 |
 | 028 | `028_users_drop_role.sql` | **Ships only after the cutover commit below.** Starts with a data guard: `DO $$ … IF EXISTS (SELECT 1 FROM users u LEFT JOIN memberships m ON m.user_id = u.id AND m.org_id = u.org_id WHERE m.user_id IS NULL) THEN RAISE EXCEPTION … END IF …$$` (the same SELECT is run against production and must return zero rows before pushing, because a `RAISE` here crash-loops); then `ALTER TABLE users DROP COLUMN IF EXISTS role`. Before the guard it re-runs the 022 backfill (`INSERT … ON CONFLICT DO NOTHING`) so users created by the old container during the Railway overlap window get their membership instead of tripping the guard. **Written but not committed** (untracked `028_users_drop_role.sql`): it is *armed* only when the session sets `hellm.ship_028 = 'on'`, so an accidental local `npm run migrate` fails loudly instead of dropping the column while every writer still mirrors it. Ships as its own PR after a week of memberships in production, together with the code that stops writing `users.role` and removes the arming check. Post-deploy check for 022: `SELECT count(*) FROM users u LEFT JOIN memberships m ON m.user_id = u.id AND m.org_id = u.org_id WHERE m.user_id IS NULL` must be 0 |
 
 **Done in the pre-port hardening commit** (2026-10-24, with migration 020):

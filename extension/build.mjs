@@ -1,6 +1,7 @@
 import { build } from 'esbuild'
-import { copyFileSync, mkdirSync, existsSync, readdirSync } from 'fs'
+import { copyFileSync, mkdirSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
+import { DEV_PUBLIC_KEY, extensionIdFromKey } from './dev-key.mjs'
 
 const mode = process.argv[2] || 'dev'
 
@@ -65,4 +66,12 @@ if (existsSync('icons')) {
   }
 }
 
+// ── Stable ID for unpacked dev builds only ───────────────────────────────────
+if (mode === 'dev') {
+  const manifest = JSON.parse(readFileSync(join(dist, 'manifest.json'), 'utf8'))
+  manifest.key = DEV_PUBLIC_KEY
+  writeFileSync(join(dist, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n')
+}
+
 console.log(`Built for ${mode}  API_BASE=${config.API_BASE}`)
+if (mode === 'dev') console.log(`Dev extension ID: ${extensionIdFromKey(DEV_PUBLIC_KEY)}`)

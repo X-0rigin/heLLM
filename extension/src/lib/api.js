@@ -9,14 +9,15 @@
 // is a feature answer and only surfaces as an error.
 // Errors surface as Error("backend_<status>: <detail>") with `.status`/`.code`.
 
-import { API_BASE } from './config.js';
+import { getApiBase, getEnrolmentKey } from './managed.js';
+import { ensureEnrolled } from './enrol.js';
 import { ensureRegistered, getStoredAuth, endSession, RegisterError } from './device.js';
 
 // 403 codes that mean "this token no longer identifies a servable user".
 // Anything else on 403 is authorization or a feature gate, not a dead session.
 export const IDENTITY_CODES = new Set([
   'token_missing', 'token_invalid', 'user_not_found', 'user_inactive',
-  'membership_revoked', 'device_revoked', 'login_required',
+  'membership_revoked', 'device_revoked', 'login_required', 'enrolment_revoked',
 ]);
 
 export class BackendError extends Error {
@@ -31,6 +32,12 @@ export class BackendError extends Error {
 async function currentToken() {
   const auth = await getStoredAuth();
   if (auth?.token) return auth;
+  if (await getEnrolmentKey()) {
+    const r = await ensureEnrolled();
+    const enrolled = await getStoredAuth();
+    if (enrolled?.token) return enrolled;
+    throw new BackendError(0, r.code ?? 'enrolment_pending', r.status);
+  }
   const token = await ensureRegistered();
   return { token, authKind: 'device' };
 }
@@ -43,7 +50,7 @@ async function parse(res) {
 
 export async function authedFetch(path, init = {}, { retry = true } = {}) {
   const auth = await currentToken();
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(`${await getApiBase()}${path}`, {
     ...init,
     headers: { ...(init.headers ?? {}), Authorization: `Bearer ${auth.token}` },
   });
@@ -51,6 +58,12 @@ export async function authedFetch(path, init = {}, { retry = true } = {}) {
   if (res.status === 401 || res.status === 403) {
     const body = await parse(res);
     const code = body?.code ?? null;
+    // Enrolled tokens renew by enrolling again. A transient failure keeps the session.
+    if (res.status === 401 && auth.authKind === 'enrolled' && retry) {
+      const r = await ensureEnrolled({ force: true });
+      if (r.status === 'enrolled') return authedFetch(path, init, { retry: false });
+      throw new BackendError(res.status, r.code ?? code, body?.error || r.status);
+    }
     const canRenew = res.status === 401 && auth.authKind === 'device' && code !== 'login_required' && retry;
     if (canRenew) {
       try {

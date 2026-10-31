@@ -8,7 +8,7 @@
 // The device_id is a bearer secret: never logged, never sent anywhere but
 // /api/devices/register and the login claim.
 
-import { API_BASE } from './config.js';
+import { getApiBase, getEnrolmentKey } from './managed.js';
 import { KEYS, getLocal, setLocal, removeLocal } from './storage.js';
 
 const TAG = '[heLLM][device]';
@@ -85,6 +85,9 @@ export class RegisterError extends Error {
 //   device_revoked / user_inactive (403) terminal until the id is rotated
 //   provisioning_paused (503), rate_limited (429): transient
 export async function ensureRegistered({ force = false } = {}) {
+  // A managed browser enrols instead. It must never fall back to an anonymous
+  // personal workspace, whose default policy would replace the org's.
+  if (await getEnrolmentKey()) throw new RegisterError(0, 'managed_enrolment_pending', 'managed_enrolment_pending');
   if (!force) {
     const existing = await getStoredAuth();
     if (existing?.token) return existing.token;
@@ -101,7 +104,7 @@ export async function ensureRegistered({ force = false } = {}) {
       const payload = { device_id: deviceId };
       const version = extensionVersion();
       if (version) payload.extension_version = version;
-      const res = await fetch(`${API_BASE}/devices/register`, {
+      const res = await fetch(`${await getApiBase()}/devices/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),

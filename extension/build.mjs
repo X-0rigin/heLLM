@@ -48,7 +48,7 @@ await build({
 })
 
 // ── Copy static files ────────────────────────────────────────────────────────
-for (const f of ['popup.html', 'popup.css', 'manifest.json']) {
+for (const f of ['popup.html', 'popup.css', 'manifest.json', 'schema.json']) {
   copyFileSync(join('src', f), join(dist, f))
 }
 

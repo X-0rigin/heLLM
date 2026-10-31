@@ -6,7 +6,8 @@
 
 export const KEYS = {
   TOKEN:          'hellm_token',
-  AUTH_KIND:      'hellm_auth_kind',      // 'device' | 'password'
+  AUTH_KIND:      'hellm_auth_kind',      // 'device' | 'password' | 'enrolled'
+  ENROL_STATE:    'hellm_enrol_state',    // { attempts, next_at } or { blocked_code }
   DEVICE_ID:      'hellm_device_id',      // UUID v4, client-generated, a bearer secret
   DEVICE_BLOCKED: 'hellm_device_blocked', // { code, at } after a terminal 403 from register
   AUTH_ERROR:     'hellm_auth_error',     // { status, code, context, at } for the popup

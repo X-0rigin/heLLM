@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "heLLM Guard \u2014 Enterprise AI Security",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "Stop employees from leaking sensitive data to ChatGPT, Claude, and Gemini. Real-time DLP for AI tools.",
   "permissions": [
     "storage",
@@ -70,5 +70,8 @@
         "https://perplexity.ai/*"
       ]
     }
-  ]
+  ],
+  "storage": {
+    "managed_schema": "schema.json"
+  }
 }

@@ -1,0 +1,15 @@
+{
+  "type": "object",
+  "properties": {
+    "enrolment_key": {
+      "title": "heLLM enrolment key",
+      "description": "Signs employees in on managed Chrome profiles without a password. Create it in the heLLM console under Settings, Enrolment.",
+      "type": "string"
+    },
+    "api_base": {
+      "title": "heLLM API base URL",
+      "description": "Optional. Overrides the API endpoint, for example https://api.hellm.io/api. Must be https.",
+      "type": "string"
+    }
+  }
+}

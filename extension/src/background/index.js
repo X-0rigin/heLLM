@@ -1,7 +1,7 @@
 // Service worker — handles API calls on behalf of content scripts to avoid CORS issues.
 console.log('[heLLM background] Service worker started.');
 
-import { API_BASE, CONSOLE_URL, TARGET_URLS, READY_TIMEOUT_MS, INJECT_TIMEOUT_MS, SAFE_PASTE_LIMIT_CHARS, platformFromUrl } from '../lib/config.js';
+import { CONSOLE_URL, TARGET_URLS, READY_TIMEOUT_MS, INJECT_TIMEOUT_MS, SAFE_PASTE_LIMIT_CHARS, platformFromUrl } from '../lib/config.js';
 import { MSG } from '../lib/messages.js';
 import { KEYS } from '../lib/storage.js';
 import { ensureRegistered, RegisterError } from '../lib/device.js';
@@ -12,6 +12,7 @@ import { getAdapter, SOURCE_LABELS } from '../lib/adapters/index.js';
 import { estimateTokens, getBudgetStatus, TARGET_CONTEXT } from '../lib/token-budget.js';
 import { checkTransfer, scanText as scanWithRules } from '../lib/transfer-policy.js';
 import { carryBlockedReason } from '../lib/carry.js';
+import { ensureEnrolled } from '../lib/enrol.js';
 
 // ── Chrome identity — auto-detect employee email ─────────────────────────────
 
@@ -54,6 +55,29 @@ async function bootRegister(reason) {
     console.warn(`[heLLM background] device registration skipped at ${reason}: ${err.message}`);
   }
 }
+
+// A managed browser enrols; anything else keeps the device flow.
+const ENROL_RETRY_ALARM = 'hellm_enrol_retry';
+
+async function runEnrolment(opts) {
+  const r = await ensureEnrolled(opts);
+  if (r.status === 'retry') chrome.alarms.create(ENROL_RETRY_ALARM, { delayInMinutes: r.delayMinutes });
+  else if (r.status === 'enrolled') chrome.alarms.clear(ENROL_RETRY_ALARM);
+  if (r.status !== 'no_key') console.log(`[heLLM background] enrolment: ${r.status}${r.code ? ` (${r.code})` : ''}`);
+  return r;
+}
+
+async function bootSession(reason) {
+  const r = await runEnrolment({ reset: true });
+  if (r.status === 'no_key') await bootRegister(reason);
+}
+
+// A key pushed or rotated while the browser is running.
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'managed') {
+    bootSession('policy change').then(() => fetchAndStorePolicy()).catch(console.warn);
+  }
+});
 
 // ── Fetch and store policy ────────────────────────────────────────────────────
 async function fetchAndStorePolicy() {
@@ -236,6 +260,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  if (msg.type === 'ENROL_NOW') {
+    runEnrolment({ force: !!msg.force })
+      .then(async (r) => { if (r.status === 'enrolled') await fetchAndStorePolicy(); sendResponse(r); })
+      .catch((err) => sendResponse({ status: 'retry', error: err.message }));
+    return true;
+  }
+
   if (msg.type === 'REFETCH_POLICY') {
     console.log('[heLLM background] REFETCH_POLICY requested.');
     fetchAndStorePolicy()
@@ -320,7 +351,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 chrome.runtime.onInstalled.addListener(async () => {
   console.log('[heLLM background] Extension installed.');
   await autoSetUserEmail();
-  await bootRegister('onInstalled');
+  await bootSession('onInstalled');
   fetchAndStorePolicy().catch(console.warn);
   chrome.alarms.create('hellm_policy_sync', { periodInMinutes: 1 });
   chrome.contextMenus.create({
@@ -333,11 +364,15 @@ chrome.runtime.onInstalled.addListener(async () => {
 chrome.runtime.onStartup.addListener(async () => {
   console.log('[heLLM background] Extension startup.');
   await autoSetUserEmail();
-  await bootRegister('onStartup');
+  await bootSession('onStartup');
   fetchAndStorePolicy().catch(console.warn);
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === ENROL_RETRY_ALARM) {
+    runEnrolment().then(() => fetchAndStorePolicy()).catch(console.warn);
+    return;
+  }
   if (alarm.name === 'hellm_policy_sync') {
     console.log('[heLLM background] Alarm fired — refreshing policy.');
     fetchAndStorePolicy().catch(console.warn);

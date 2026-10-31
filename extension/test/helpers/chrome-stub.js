@@ -2,7 +2,7 @@
 // (promise API, in-memory), runtime.getManifest. Each test file installs a
 // fresh one with installChrome() and can read/seed the store directly.
 
-export function installChrome({ version = '2.3.0' } = {}) {
+export function installChrome({ version = '2.3.0', managed = null, email = 'emp@corp.test' } = {}) {
   const store = new Map();
   const local = {
     async get(keys) {
@@ -18,7 +18,11 @@ export function installChrome({ version = '2.3.0' } = {}) {
     async remove(keys) { for (const k of Array.isArray(keys) ? keys : [keys]) store.delete(k); },
   };
   globalThis.chrome = {
-    storage: { local },
+    storage: {
+      local,
+      ...(managed ? { managed: { get: async () => managed } } : {}),
+    },
+    identity: { getProfileUserInfo: async () => ({ email }) },
     runtime: { getManifest: () => ({ version }) },
   };
   return { store, local };

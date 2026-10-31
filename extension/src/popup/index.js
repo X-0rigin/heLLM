@@ -1,7 +1,9 @@
-import { API_BASE, CONSOLE_URL } from '../lib/config.js';
+import { API_BASE as DEFAULT_API_BASE, CONSOLE_URL } from '../lib/config.js';
+import { getApiBase, getEnrolmentKey } from '../lib/managed.js';
 import { KEYS } from '../lib/storage.js';
 import { buildLoginRequest, applyLoginResponse, signOut } from '../lib/session.js';
 
+var API_BASE    = DEFAULT_API_BASE;
 var STORAGE_KEY = 'hellm_enabled';
 var TOKEN_KEY   = KEYS.TOKEN;
 
@@ -118,6 +120,9 @@ async function authedFetch(path, opts) {
   var options = Object.assign({}, opts || {});
   options.headers = Object.assign({}, options.headers || {}, { Authorization: 'Bearer ' + token });
   var res = await fetch(API_BASE + path, options);
+  if (isAuthFailure(res.status) && await recoverEnrolled()) {
+    return authedFetch(path, opts);
+  }
   if (isAuthFailure(res.status)) {
     await clearSession(res.status, path);
     await showLoggedOut();
@@ -129,6 +134,14 @@ async function authedFetch(path, opts) {
 // Resolves to { user } on success, { authFailed: true, status } on 401/403, and
 // { unreachable: true } when the API cannot be reached or errors. Only the auth
 // failure ends the session: an outage must not log the employee out.
+// An expired enrolled session renews through the background, never via login.
+async function recoverEnrolled() {
+  var stored = await chrome.storage.local.get(KEYS.AUTH_KIND);
+  if (stored[KEYS.AUTH_KIND] !== 'enrolled') return false;
+  var r = await chrome.runtime.sendMessage({ type: 'ENROL_NOW', force: true }).catch(function () { return null; });
+  return !!r && r.status === 'enrolled';
+}
+
 async function validateToken(token) {
   try {
     var res = await fetch(API_BASE + '/auth/me', {
@@ -280,6 +293,12 @@ async function initMain(user) {
   showView('main');
 
   var isAdmin = user && user.can_access_console;
+  var isEnrolled = !!user && user.auth_kind === 'enrolled';
+
+  // A managed session has no password to change and cannot sign out.
+  document.getElementById('signout-btn').style.display = isEnrolled ? 'none' : '';
+  document.getElementById('change-pw-btn').style.display = isEnrolled ? 'none' : '';
+  document.getElementById('user-managed').style.display = isEnrolled ? '' : 'none';
 
   // Populate user info
   if (user) {
@@ -298,7 +317,7 @@ async function initMain(user) {
     }
 
     // Show password reset banner if needed
-    if (user.password_needs_reset) {
+    if (user.password_needs_reset && !isEnrolled) {
       document.getElementById('reset-banner').style.display = '';
       // onclick (not addEventListener): initMain re-runs after sign-out/sign-in in the
       // same popup, and property assignment replaces the handler instead of stacking.
@@ -420,11 +439,22 @@ async function initMain(user) {
   setupPasswordChange();
   setupSignOut();
 
+  API_BASE = await getApiBase();
+
   var token = await getToken();
+  // Managed profile with no session yet: enrol now rather than show a login.
+  if (!token && await getEnrolmentKey()) {
+    await chrome.runtime.sendMessage({ type: 'ENROL_NOW' }).catch(function () {});
+    token = await getToken();
+  }
   var kindStore = await chrome.storage.local.get(KEYS.AUTH_KIND);
   var isDevice = token && kindStore[KEYS.AUTH_KIND] === 'device';
   if (token && !isDevice) {
     var check = await validateToken(token);
+    if (check.authFailed && await recoverEnrolled()) {
+      token = await getToken();
+      check = await validateToken(token);
+    }
     if (check.user) { initMain(check.user); return; }
     if (check.authFailed) {
       await clearSession(check.status, '/auth/me');

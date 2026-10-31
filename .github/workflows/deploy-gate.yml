@@ -1,0 +1,103 @@
+name: Deploy gate
+
+# Railway's "Wait for CI" holds a deploy until this passes (docs/DEPLOY.md).
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PGSSLMODE: disable
+  PGPASSWORD: postgres
+  NODE_ENV: test
+
+jobs:
+  fresh:
+    name: Empty database, tests and builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/hellm_test
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: hellm_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: backend
+      - name: Migration chain on an empty database
+        working-directory: backend
+        run: |
+          node src/migrations/run.js 2>&1 | tee migrate.log
+          if grep -q "skipped (already exists)" migrate.log; then
+            echo "::error::A migration was rolled back and not recorded."
+            exit 1
+          fi
+      - name: Backend tests
+        working-directory: backend
+        run: npm test
+      - run: npm ci
+        working-directory: extension
+      - name: Extension tests
+        working-directory: extension
+        run: npm test
+      - name: Extension production build
+        working-directory: extension
+        run: npm run build
+      - run: npm ci
+        working-directory: dashboard
+      - name: Dashboard build
+        working-directory: dashboard
+        run: npm run build
+        env:
+          NODE_ENV: production
+
+  upgrade:
+    name: Upgrade from the previous commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/hellm_upgrade_test
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: hellm_upgrade_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: backend
+      - name: Migrate the previous commit, then this one
+        env:
+          PREV_SHA: ${{ github.event.before }}
+        run: .github/scripts/migration-upgrade-check.sh

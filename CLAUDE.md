@@ -37,7 +37,8 @@ npm run build                        # build with API_BASE=api.hellm.io (PRODUCT
 ## Deploy — read before you push
 
 - **`git push origin main` IS the production deploy.** Backend and dashboard auto-deploy
-  from `main` to Railway with **no CI gate** (Wait-for-CI is off). There is no staging.
+  from `main` to Railway. The workflow `deploy-gate.yml` only blocks a deploy once Railway's
+  Wait for CI is on (see `docs/DEPLOY.md`). There is no staging.
   The first time new backend code runs is in production.
 - Backend boots with `npm run migrate && npm start` — migrations run on every boot.
 - The extension is **not** auto-deployed: bump the version in `extension/src/manifest.json`

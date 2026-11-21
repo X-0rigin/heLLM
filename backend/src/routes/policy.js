@@ -36,7 +36,7 @@ router.get('/', requireAuth, async (req, res) => {
       db.query(
         `SELECT id, keyword, action, rule_type, label, match_mode
          FROM rules
-         WHERE org_id = $1 AND (scope = 'org' OR scope IS NULL)
+         WHERE org_id = $1 AND enabled AND (scope = 'org' OR scope IS NULL)
          ORDER BY id ASC`,
         [orgId]
       ),
@@ -51,7 +51,7 @@ router.get('/', requireAuth, async (req, res) => {
       const gRes = await db.query(
         `SELECT id, keyword, action, rule_type, label, match_mode
          FROM rules
-         WHERE org_id = $1 AND scope = 'group' AND scope_id = ANY($2::int[])`,
+         WHERE org_id = $1 AND enabled AND scope = 'group' AND scope_id = ANY($2::int[])`,
         [orgId, groupIds]
       );
       groupRules = gRes.rows;
@@ -61,7 +61,7 @@ router.get('/', requireAuth, async (req, res) => {
     const userRulesRes = await db.query(
       `SELECT id, keyword, action, rule_type, label, match_mode
        FROM rules
-       WHERE org_id = $1 AND scope = 'user' AND scope_id = $2`,
+       WHERE org_id = $1 AND enabled AND scope = 'user' AND scope_id = $2`,
       [orgId, userId]
     );
 
@@ -75,6 +75,14 @@ router.get('/', requireAuth, async (req, res) => {
     // transfer flow on it. Never defaults to allowed for a team org.
     const carry = await canCarry(req.user);
 
+    // Only the browser extension reads this route, so it doubles as the "extension
+    // last seen" signal on the Users page. At most one write per user per 5
+    // minutes; a failed write never affects the policy response.
+    db.query(
+      `UPDATE users SET extension_seen_at = NOW()
+        WHERE id = $1 AND (extension_seen_at IS NULL OR extension_seen_at < NOW() - INTERVAL '5 minutes')`,
+      [userId]
+    ).catch((err) => console.error('[policy] presence update failed:', err.message));
     res.json({ rules: Array.from(merged.values()), llms: llmsResult.rows, carry });
   } catch (err) {
     console.error('[policy]', err.message);

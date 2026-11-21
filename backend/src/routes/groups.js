@@ -149,31 +149,33 @@ router.delete('/:id', requireAuth, requireRole('admin'), async (req, res) => {
   }
 });
 
-// ── POST /api/groups/:id/members ───────────────────────────────────────────────
+// ── POST /api/groups/:id/members  { user_id } | { user_ids } ──────────────────
+// Adds one or many members in one transaction; existing members are kept.
 router.post('/:id/members', requireAuth, requireRole('admin'), async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'Invalid id' });
 
-  const userId = Number(req.body.user_id);
-  if (!Number.isInteger(userId) || userId < 1) {
-    return res.status(400).json({ error: 'user_id is required and must be a valid integer' });
+  const raw = req.body.user_ids !== undefined ? req.body.user_ids : [Number(req.body.user_id)];
+  if (!Array.isArray(raw) || !raw.length || raw.length > 1000 || !raw.every(x => Number.isInteger(x) && x > 0)) {
+    return res.status(400).json({ error: 'user_id or user_ids must be valid user ids' });
   }
+  const userIds = [...new Set(raw)];
   const orgId = req.user.org_id;
 
   try {
-    // Both group and user must belong to caller's org
-    const [g, u] = await Promise.all([
-      db.query('SELECT 1 FROM groups WHERE id = $1 AND org_id = $2', [id, orgId]),
-      db.query('SELECT 1 FROM users WHERE id = $1 AND org_id = $2', [userId, orgId]),
-    ]);
-    if (!g.rows.length) return res.status(404).json({ error: 'Group not found' });
-    if (!u.rows.length) return res.status(404).json({ error: 'User not found' });
-
-    await db.query(
-      `INSERT INTO user_groups (user_id, group_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-      [userId, id]
-    );
-    res.status(201).json({ success: true });
+    const result = await db.withTransaction(async (client) => {
+      const g = await client.query('SELECT 1 FROM groups WHERE id = $1 AND org_id = $2', [id, orgId]);
+      if (!g.rows.length) return { status: 404, error: 'Group not found' };
+      const u = await client.query('SELECT id FROM users WHERE org_id = $1 AND id = ANY($2::int[])', [orgId, userIds]);
+      if (u.rows.length !== userIds.length) return { status: 404, error: 'User not found' };
+      const ins = await client.query(
+        `INSERT INTO user_groups (user_id, group_id) SELECT uid, $1 FROM unnest($2::int[]) AS uid
+         ON CONFLICT DO NOTHING`, [id, userIds]
+      );
+      return { added: ins.rowCount };
+    });
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    res.status(201).json({ success: true, added: result.added });
   } catch (err) {
     console.error('[groups]', err.message);
     res.status(500).json({ error: 'Internal server error' });

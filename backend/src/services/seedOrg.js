@@ -63,7 +63,7 @@ const DEFAULT_LLMS = [
 // `carryEnabled`: whether the new org may use Carry (transfers). Personal
 // workspaces pass true (device registration); team orgs default to false and
 // an admin enables Carry from the console.
-async function seedOrg(orgId, { orgName, client, carryEnabled = false } = {}) {
+async function seedOrg(orgId, { client, carryEnabled = false } = {}) {
   if (!Number.isInteger(orgId) || orgId < 1) {
     throw new Error('seedOrg: orgId must be a positive integer');
   }
@@ -91,10 +91,10 @@ async function seedOrg(orgId, { orgName, client, carryEnabled = false } = {}) {
 
   // Settings — one row per org
   await q(
-    `INSERT INTO settings (org_id, org_name, notification_email)
-     VALUES ($1, $2, '')
+    `INSERT INTO settings (org_id, notification_email)
+     VALUES ($1, '')
      ON CONFLICT (org_id) DO NOTHING`,
-    [orgId, orgName || 'My Organisation']
+    [orgId]
   );
 
   // Carry access — one row per org

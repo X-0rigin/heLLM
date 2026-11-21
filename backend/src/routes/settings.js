@@ -1,109 +1,96 @@
+// Workspace settings: organisation name, default alert address and per-action
+// violation alerts (sent by services/alerts.js).
 const express = require('express');
-const crypto  = require('crypto');
 const db      = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
+const { emailProblem } = require('../services/validation');
 
 const router = express.Router();
 
-function genApiKey() {
-  return 'hellm_ak_' + crypto.randomBytes(24).toString('hex');
-}
-
-const DEFAULTS = {
-  org_name:                'My Organisation',
-  notification_email:      '',
-  policy_sync_interval:    60,
-  notify_hard_block:       true,
-  notify_hard_block_email: '',
-  notify_warn:             false,
-  notify_warn_email:       '',
-  notify_log:              false,
-  notify_log_email:        '',
-  api_key:                 null,
-  updated_at:              null,
+// API field → settings column, for the four alert switches and their addresses.
+const ALERTS = {
+  hard_block: ['notify_hard_block', 'notify_hard_block_email'],
+  warn:       ['notify_warn', 'notify_warn_email'],
+  redact:     ['notify_redact', 'notify_redact_email'],
+  silent_log: ['notify_log', 'notify_log_email'],
 };
 
-const VALID_FIELDS = new Set([
-  'org_name', 'notification_email', 'policy_sync_interval',
-  'notify_hard_block', 'notify_hard_block_email',
-  'notify_warn', 'notify_warn_email',
-  'notify_log', 'notify_log_email',
-  'api_key',
-]);
+async function readSettings(orgId, q = db.query) {
+  const { rows: [r] } = await q(
+    `SELECT o.name AS org_name, s.notification_email, s.updated_at,
+            s.notify_hard_block, s.notify_hard_block_email, s.notify_warn, s.notify_warn_email,
+            s.notify_redact, s.notify_redact_email, s.notify_log, s.notify_log_email,
+            u.email AS updated_by_email, u.name AS updated_by_name
+       FROM organisations o
+       LEFT JOIN settings s ON s.org_id = o.id
+       LEFT JOIN users u ON u.id = s.updated_by
+      WHERE o.id = $1`, [orgId]);
+  if (!r) return null;
+  const alerts = Object.fromEntries(Object.entries(ALERTS).map(([action, [on, addr]]) => [action, { enabled: !!r[on], email: r[addr] || '' }]));
+  return {
+    org_name: r.org_name,
+    notification_email: r.notification_email || '',
+    alerts,
+    updated_at: r.updated_at,
+    updated_by: r.updated_by_email ? { email: r.updated_by_email, name: r.updated_by_name } : null,
+  };
+}
 
-// GET /api/settings — returns settings row for caller's org.
-// Lazily creates the row + an api_key on first access if neither exists.
+// GET /api/settings
 router.get('/', requireAuth, requireRole('admin'), async (req, res) => {
-  const orgId = req.user.org_id;
   try {
-    const { rows } = await db.query('SELECT * FROM settings WHERE org_id = $1', [orgId]);
-    let settings = rows[0];
-
-    if (!settings) {
-      // No settings row yet for this org — create one with a fresh api_key
-      const newKey = genApiKey();
-      const { rows: created } = await db.query(
-        `INSERT INTO settings (org_id, api_key, updated_at)
-         VALUES ($1, $2, NOW())
-         ON CONFLICT (org_id) DO UPDATE SET api_key = EXCLUDED.api_key, updated_at = NOW()
-         RETURNING *`,
-        [orgId, newKey]
-      );
-      settings = created[0];
-    } else if (!settings.api_key) {
-      // Row exists but api_key missing — backfill it
-      const newKey = genApiKey();
-      const { rows: updated } = await db.query(
-        `UPDATE settings SET api_key = $1, updated_at = NOW() WHERE org_id = $2 RETURNING *`,
-        [newKey, orgId]
-      );
-      settings = updated[0];
-    }
-
-    res.json({ settings: settings ?? { ...DEFAULTS, org_id: orgId } });
+    const settings = await readSettings(req.user.org_id);
+    if (!settings) return res.status(404).json({ error: 'Organisation not found' });
+    res.json({ settings });
   } catch (err) {
     console.error('[settings]', err.message);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
 
-// PATCH /api/settings — upsert settings for caller's org
-router.patch('/', requireAuth, requireRole('admin'), async (req, res) => {
-  const orgId = req.user.org_id;
+const optionalEmail = (v) => (v === '' ? null : emailProblem(v));
 
-  const updates = {};
-  for (const key of Object.keys(req.body)) {
-    if (VALID_FIELDS.has(key)) updates[key] = req.body[key];
-  }
+// PUT /api/settings  { org_name, notification_email, alerts: { <action>: { enabled, email } } }
+// Replaces the whole form in one transaction. An enabled alert needs an
+// address: its own, or the default.
+router.put('/', requireAuth, requireRole('admin'), async (req, res) => {
+  const b = req.body || {};
+  const orgName = typeof b.org_name === 'string' ? b.org_name.trim() : '';
+  if (!orgName || orgName.length > 255) return res.status(400).json({ error: 'Organisation name is required (up to 255 characters)', code: 'validation_failed', field: 'org_name' });
+  const def = typeof b.notification_email === 'string' ? b.notification_email.trim().toLowerCase() : null;
+  if (def === null || optionalEmail(def)) return res.status(400).json({ error: 'Default alert email is not a valid address', code: 'validation_failed', field: 'notification_email' });
+  if (!b.alerts || typeof b.alerts !== 'object') return res.status(400).json({ error: 'alerts is required', code: 'validation_failed' });
 
-  if (Object.keys(updates).length === 0) {
-    return res.status(400).json({ error: 'No valid fields provided' });
-  }
-
-  if (updates.api_key !== undefined) {
-    if (typeof updates.api_key !== 'string' || updates.api_key.length < 8) {
-      return res.status(400).json({ error: 'Invalid api_key' });
+  const values = {};
+  for (const [action, [onCol, addrCol]] of Object.entries(ALERTS)) {
+    const a = b.alerts[action];
+    if (!a || typeof a.enabled !== 'boolean' || typeof a.email !== 'string') {
+      return res.status(400).json({ error: `alerts.${action} needs enabled and email`, code: 'validation_failed' });
     }
+    const addr = a.email.trim().toLowerCase();
+    if (optionalEmail(addr)) return res.status(400).json({ error: `The ${action.replace('_', ' ')} recipient is not a valid address`, code: 'validation_failed', field: `alerts.${action}` });
+    if (a.enabled && !addr && !def) {
+      return res.status(400).json({ error: 'Set a default alert email, or a recipient for every alert that is on', code: 'validation_failed', field: 'notification_email' });
+    }
+    values[onCol] = a.enabled;
+    values[addrCol] = addr;
   }
 
-  // Build INSERT … ON CONFLICT (org_id) DO UPDATE so we don't need a separate
-  // existence check. Keys form the column list; placeholders shift by 1 to
-  // leave $1 for org_id.
-  const keys      = Object.keys(updates);
-  const insertCols   = ['org_id', ...keys, 'updated_at'].join(', ');
-  const insertVals   = ['$1', ...keys.map((_, j) => `$${j + 2}`), 'NOW()'].join(', ');
-  const updateClause = [...keys.map((k, j) => `${k} = $${j + 2}`), 'updated_at = NOW()'].join(', ');
-  const params       = [orgId, ...keys.map(k => updates[k])];
-
+  const orgId = req.user.org_id;
   try {
-    const { rows } = await db.query(
-      `INSERT INTO settings (${insertCols})
-       VALUES (${insertVals})
-       ON CONFLICT (org_id) DO UPDATE SET ${updateClause}
-       RETURNING *`,
-      params
-    );
-    res.json({ settings: rows[0] });
+    const settings = await db.withTransaction(async (c) => {
+      await c.query('UPDATE organisations SET name = $1 WHERE id = $2', [orgName, orgId]);
+      const cols = Object.keys(values);
+      await c.query(
+        `INSERT INTO settings (org_id, notification_email, ${cols.join(', ')}, updated_by, updated_at)
+         VALUES ($1, $2, ${cols.map((_, i) => `$${i + 3}`).join(', ')}, $${cols.length + 3}, NOW())
+         ON CONFLICT (org_id) DO UPDATE SET notification_email = EXCLUDED.notification_email,
+           ${cols.map(k => `${k} = EXCLUDED.${k}`).join(', ')}, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+        [orgId, def, ...cols.map(k => values[k]), req.user.id]
+      );
+      return readSettings(orgId, c.query.bind(c));
+    });
+    res.json({ settings });
   } catch (err) {
     console.error('[settings]', err.message);
     res.status(500).json({ error: 'Internal server error' });

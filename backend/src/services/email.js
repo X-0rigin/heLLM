@@ -4,13 +4,26 @@ const apiKey = process.env.RESEND_API_KEY;
 const resend = apiKey ? new Resend(apiKey) : null;
 const FROM = process.env.RESEND_FROM_EMAIL || 'onboarding@hellm.io';
 
+// Console address used in links. Production unless overridden for local testing.
+const CONSOLE_URL = (process.env.CONSOLE_URL || 'https://app.hellm.io').replace(/\/$/, '');
+
+// The one escaper for every value placed into email HTML (CLAUDE.md rule 9).
+function esc(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function requireResend() {
   if (!resend) throw new Error('Email service not configured (RESEND_API_KEY missing)');
   return resend;
 }
 
 async function sendInviteEmail({ email, name, tempPassword, orgName }) {
-  const firstName = name ? name.split(' ')[0] : '';
+  const firstName = esc(name ? name.split(' ')[0] : '');
 
   const html = `
     <!DOCTYPE html>
@@ -40,7 +53,7 @@ async function sendInviteEmail({ email, name, tempPassword, orgName }) {
         </h1>
 
         <p style="color:#374151;line-height:1.6;margin-bottom:24px;">
-          ${orgName ? '<strong>' + orgName + '</strong>' : 'Your organisation'}
+          ${orgName ? '<strong>' + esc(orgName) + '</strong>' : 'Your organisation'}
           has added you to heLLM &mdash; an enterprise security tool that
           protects you when using AI tools like ChatGPT, Claude and Gemini.
         </p>
@@ -53,8 +66,8 @@ async function sendInviteEmail({ email, name, tempPassword, orgName }) {
           </div>
           <div style="font-family:Menlo,Monaco,monospace;font-size:13px;
                       color:#0a0d12;line-height:1.8;">
-            Email: ${email}<br>
-            Password: <strong>${tempPassword}</strong>
+            Email: ${esc(email)}<br>
+            Password: <strong>${esc(tempPassword)}</strong>
           </div>
         </div>
 
@@ -116,8 +129,8 @@ async function sendInviteEmail({ email, name, tempPassword, orgName }) {
 }
 
 async function sendPasswordResetEmail({ email, name, resetToken }) {
-  const resetUrl = `https://app.hellm.io/reset-password?token=${resetToken}`;
-  const firstName = name ? name.split(' ')[0] : '';
+  const resetUrl = `${CONSOLE_URL}/reset-password?token=${encodeURIComponent(resetToken)}`;
+  const firstName = esc(name ? name.split(' ')[0] : '');
 
   const html = `
     <!DOCTYPE html>
@@ -178,7 +191,7 @@ async function sendPasswordResetEmail({ email, name, resetToken }) {
 }
 
 async function sendWelcomeEmail({ email, name, company }) {
-  const firstName = name ? name.split(' ')[0] : '';
+  const firstName = esc(name ? name.split(' ')[0] : '');
 
   const html = `
     <!DOCTYPE html>
@@ -208,7 +221,7 @@ async function sendWelcomeEmail({ email, name, company }) {
         </h1>
 
         <p style="color:#374151;line-height:1.6;margin-bottom:24px;">
-          Your heLLM account for <strong>${company}</strong> is ready.
+          Your heLLM account for <strong>${esc(company)}</strong> is ready.
         </p>
 
         <h3 style="font-size:16px;color:#0a0d12;margin-bottom:12px;">
@@ -291,13 +304,6 @@ async function sendWelcomeEmail({ email, name, company }) {
 async function sendContactMessage({ name, email, company, topic, message }) {
   const inbox = process.env.CONTACT_INBOX_EMAIL || 'support@hellm.io';
 
-  // Escape user input for safe inclusion in HTML
-  const esc = (s) => String(s || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 
   const html = `
     <!DOCTYPE html>
@@ -362,7 +368,43 @@ async function sendContactMessage({ name, email, company, topic, message }) {
   });
 }
 
+const ALERT_VERB = { hard_block: 'Blocked', warn: 'Warned', redact: 'Redacted', silent_log: 'Logged' };
+
+// Violation alert. Deliberately carries no captured text: snippets can hold the
+// very secret the rule caught, so the admin opens the console to see it.
+async function sendViolationAlert({ to, orgName, violationId, action, ruleLabel, userEmail, userName, llm, at, heldBack = 0 }) {
+  const verb = ALERT_VERB[action] || action;
+  const link = `${CONSOLE_URL}/violations?id=${encodeURIComponent(violationId)}`;
+  const who = userName ? `${userName} (${userEmail})` : (userEmail || 'Unknown user');
+  const rows = [
+    ['Action', verb],
+    ['Rule', ruleLabel || 'Not linked to a rule'],
+    ['User', who],
+    ['AI tool', llm],
+    ['Time', new Date(at).toUTCString()],
+  ].map(([k, v]) => `<tr><td style="padding:6px 16px 6px 0;color:#66706B;">${esc(k)}</td><td style="padding:6px 0;color:#15201A;">${esc(v)}</td></tr>`).join('');
+  const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${esc(verb)} by heLLM</title></head>
+  <body style="margin:0;padding:24px;background:#F4F6F5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:14px;color:#15201A;">
+    <div style="max-width:520px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E6E3;border-radius:12px;padding:24px;">
+      <p style="margin:0 0 4px;font-size:12px;color:#66706B;">${esc(orgName || 'heLLM')}</p>
+      <h1 style="margin:0 0 16px;font-size:18px;">${esc(verb)}: a message matched a data rule</h1>
+      <table style="border-collapse:collapse;font-size:14px;">${rows}</table>
+      ${heldBack > 0 ? `<p style="margin:16px 0 0;color:#66706B;">Plus ${esc(heldBack)} more like this since the last alert. Alerts are limited to one every 10 minutes.</p>` : ''}
+      <p style="margin:20px 0 0;"><a href="${esc(link)}" style="display:inline-block;background:#15201A;color:#FFFFFF;text-decoration:none;padding:10px 16px;border-radius:8px;">Review in heLLM</a></p>
+      <p style="margin:16px 0 0;font-size:12px;color:#8A938E;">The matched text is not included in this email. Change alert settings in heLLM under Settings, Notifications.</p>
+    </div>
+  </body></html>`;
+  return requireResend().emails.send({
+    from: FROM,
+    to,
+    subject: `[heLLM] ${verb}: ${ruleLabel || 'violation'} on ${llm}`,
+    html,
+  });
+}
+
 module.exports = {
+  esc,
+  sendViolationAlert,
   sendInviteEmail,
   sendPasswordResetEmail,
   sendWelcomeEmail,

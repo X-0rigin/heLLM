@@ -10,6 +10,8 @@ const { signToken, verifyTokenSignatureOnly } = require('../services/tokens');
 const { emailProblem } = require('../services/validation');
 const { logEvent } = require('../services/audit');
 const { claimForLogin, claimForEnrolment } = require('../services/deviceClaim');
+const { hashPassword, DUMMY_HASH } = require('../services/password');
+const { createHandoff, redeemHandoff } = require('../services/handoff');
 const { hashKey } = require('../services/enrolmentKeys');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -32,6 +34,39 @@ const signupLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many signup attempts. Please try again later.' },
+});
+
+// Handoff redemption: 20 per 15 minutes per IP. Codes are 256-bit, so this
+// only bounds load, not guessing.
+const handoffLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many attempts. Please sign in with your email and password.' },
+});
+
+// ── POST /api/auth/handoff  { code } ──────────────────────────────────────────
+// PUBLIC (rate limited). Exchanges a single-use signup code for a console
+// session. Unknown, expired and used codes all get the same 401.
+router.post('/handoff', handoffLimiter, async (req, res) => {
+  try {
+    const out = await db.withTransaction(async (client) => {
+      const userId = await redeemHandoff(client.query.bind(client), req.body?.code);
+      if (!userId) return null;
+      const { rows: [u] } = await client.query(
+        `SELECT u.id, u.email, u.org_id, u.status, u.can_access_console, COALESCE(m.role, u.role) AS role
+           FROM users u LEFT JOIN memberships m ON m.user_id = u.id AND m.org_id = u.org_id
+          WHERE u.id = $1`, [userId]);
+      if (!u || u.status !== 'active' || !u.can_access_console) return null;
+      return signToken({ userId: u.id, email: u.email, orgId: u.org_id, role: u.role, canAccessConsole: true });
+    });
+    if (!out) return res.status(401).json({ error: 'This sign-in link has expired or was already used', code: 'handoff_invalid' });
+    res.json({ token: out });
+  } catch (err) {
+    console.error('[auth] handoff failed:', err.message);
+    res.status(500).json({ error: 'Internal server error' });
+  }
 });
 
 // ── POST /api/auth/signup ─────────────────────────────────────────────────────
@@ -72,7 +107,7 @@ router.post('/signup', signupLimiter, async (req, res) => {
       });
     }
 
-    const hash = await bcrypt.hash(password, 10);
+    const hash = await hashPassword(password);
 
     // 14-day trial
     const trialEnd = new Date();
@@ -81,7 +116,7 @@ router.post('/signup', signupLimiter, async (req, res) => {
     // Organisation, owner user, owner membership and default policy are one
     // transaction: an org is never committed without its seed (an unseeded org
     // makes /api/policy answer with zero rules), and never without a membership.
-    const { orgId, userId } = await db.withTransaction(async (client) => {
+    const { orgId, userId, handoffCode } = await db.withTransaction(async (client) => {
       const orgResult = await client.query(
         `INSERT INTO organisations (name, admin_email, trial_ends_at, subscription_status, plan, signup_source)
          VALUES ($1, $2, $3, 'trial', 'trial', 'website')
@@ -104,8 +139,9 @@ router.post('/signup', signupLimiter, async (req, res) => {
         [userId, orgId]
       );
 
-      await seedOrg(orgId, { orgName: company.trim(), client });
-      return { orgId, userId };
+      await seedOrg(orgId, { client });
+      const handoffCode = await createHandoff(client, userId);
+      return { orgId, userId, handoffCode };
     });
 
     // Send welcome email (non-blocking)
@@ -115,11 +151,12 @@ router.post('/signup', signupLimiter, async (req, res) => {
       console.error('[auth] Welcome email failed:', emailErr.message);
     }
 
-    const token = signToken({ userId, email: cleanEmail, orgId, role: 'owner', canAccessConsole: true });
-
+    // The marketing site redirects to the console with this single-use code;
+    // the console exchanges it at POST /api/auth/handoff. No session token is
+    // put in a URL.
     res.status(201).json({
       success: true,
-      token,
+      handoff_code: handoffCode,
       user: {
         id: userId,
         email: cleanEmail,
@@ -190,10 +227,9 @@ router.post('/login', loginLimiter, async (req, res) => {
     const canUsePassword = !!(user && user.auth_kind !== 'device' && user.password);
 
     // Always run bcrypt compare to prevent timing attacks (even if user not found)
-    const dummyHash = '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy';
     const valid = canUsePassword
       ? await bcrypt.compare(password, user.password)
-      : await bcrypt.compare(password, dummyHash).then(() => false);
+      : await bcrypt.compare(password, DUMMY_HASH).then(() => false);
 
     if (!canUsePassword || !valid) {
       return res.status(401).json({ error: 'Invalid credentials' });
@@ -369,7 +405,7 @@ router.post('/enrol', enrolIpLimiter, enrolKeyLimiter, async (req, res) => {
 router.get('/me', requireAuth, async (req, res) => {
   console.log('[auth] /me request for user:', req.user?.id);
   try {
-    const [userRes, settingsRes] = await Promise.all([
+    const [userRes] = await Promise.all([
       db.query(
         `SELECT u.id, u.email, u.name, COALESCE(m.role, u.role) AS role, u.status, u.created_at,
                 u.password_needs_reset, u.can_access_console, u.org_id,
@@ -381,13 +417,11 @@ router.get('/me', requireAuth, async (req, res) => {
          WHERE u.id = $1`,
         [req.user.id]
       ),
-      db.query('SELECT org_name FROM settings WHERE org_id = $1', [req.user.org_id]),
     ]);
     if (!userRes.rows.length) return res.status(404).json({ error: 'User not found' });
     const row = userRes.rows[0];
 
-    // Prefer org name from organisations table, fall back to settings
-    const orgName = row.org_name_from_org || settingsRes.rows[0]?.org_name || null;
+    const orgName = row.org_name_from_org || null;
 
     const user = {
       id: row.id,
@@ -445,7 +479,7 @@ router.patch('/me', requireAuth, async (req, res) => {
     } catch (err) {
       return res.status(500).json({ error: 'Internal server error' });
     }
-    const hashed = await bcrypt.hash(new_password, 10);
+    const hashed = await hashPassword(new_password);
     fields.push(`password = $${i++}`);
     values.push(hashed);
     fields.push(`password_needs_reset = $${i++}`);
@@ -528,7 +562,7 @@ router.post('/reset-password', async (req, res) => {
       return res.status(400).json({ error: 'Invalid or expired reset token' });
     }
 
-    const hash = await bcrypt.hash(newPassword, 10);
+    const hash = await hashPassword(newPassword);
     await db.query(
       `UPDATE users
        SET password = $1, password_reset_token = NULL, password_reset_expires = NULL, password_needs_reset = false

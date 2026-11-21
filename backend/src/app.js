@@ -3,9 +3,9 @@ const express = require('express');
 const cors    = require('cors');
 const helmet  = require('helmet');
 
-const bcrypt           = require('bcryptjs');
 const rateLimit        = require('express-rate-limit');
 const db               = require('./db');
+const { hashPassword } = require('./services/password');
 const authRoutes       = require('./routes/auth');
 const policyRoutes     = require('./routes/policy');
 const violationsRoutes = require('./routes/violations');
@@ -149,7 +149,7 @@ app.post('/api/setup', setupLimiter, async (req, res) => {
   const orgName    = org_name ? org_name.trim() : 'heLLM';
 
   try {
-    const hash = await bcrypt.hash(password, 12);
+    const hash = await hashPassword(password);
 
     // Organisation, admin user and default policy are created together or not at
     // all: users.org_id is NOT NULL (019) and an org without its seed makes
@@ -183,7 +183,7 @@ app.post('/api/setup', setupLimiter, async (req, res) => {
         [userRes.rows[0].id, orgId]
       );
 
-      await seedOrg(orgId, { orgName, client });
+      await seedOrg(orgId, { client });
       return { orgId, userId: userRes.rows[0].id };
     });
 

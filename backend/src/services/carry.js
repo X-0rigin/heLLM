@@ -68,7 +68,10 @@ async function getConfig(orgId, { client } = {}) {
                           FROM carry_access_targets t
                           JOIN user_groups ug ON ug.group_id = t.target_id AND ug.user_id = u.id
                           JOIN groups g ON g.id = t.target_id
-                         WHERE t.org_id = $1 AND t.target_type = 'group'), '{}') AS via_groups
+                         WHERE t.org_id = $1 AND t.target_type = 'group'), '{}') AS via_groups,
+              COALESCE((SELECT array_agg(ug.group_id ORDER BY ug.group_id)
+                          FROM user_groups ug JOIN groups g ON g.id = ug.group_id AND g.org_id = $1
+                         WHERE ug.user_id = u.id), '{}') AS group_ids
          FROM users u
          LEFT JOIN memberships m ON m.user_id = u.id AND m.org_id = u.org_id
         WHERE u.org_id = $1 AND u.status = 'active' AND u.auth_kind = 'password'
@@ -79,7 +82,9 @@ async function getConfig(orgId, { client } = {}) {
   const orgKind = org?.kind ?? 'team';
   const resolved = members.map((u) => {
     const d = decide(row ?? null, { orgKind, userTarget: u.user_target, groupTarget: u.via_groups.length > 0 });
-    return { id: u.id, email: u.email, name: u.name, role: u.role, enabled: d.enabled, source: d.source, via_groups: d.source === 'group' ? u.via_groups : [] };
+    // group_ids lets the console preview unsaved scope changes; the server's
+    // enabled/source stay authoritative.
+    return { id: u.id, email: u.email, name: u.name, role: u.role, enabled: d.enabled, source: d.source, via_groups: d.source === 'group' ? u.via_groups : [], group_ids: u.group_ids };
   });
 
   return {

@@ -124,6 +124,8 @@ test('PUT /api/carry-access replaces the configuration and targets, audits, and 
   const alice = body.resolved.find((r) => r.email === 'alice@t.test');
   assert.deepEqual([alice.enabled, alice.source, alice.via_groups], [true, 'group', ['Eng']]);
   assert.equal(body.resolved.find((r) => r.email === 'bob@t.test').source, 'not_targeted');
+  assert.deepEqual(alice.group_ids, [ids.g1], 'every group the member is in, for the unsaved preview');
+  assert.deepEqual(body.resolved.find((r) => r.email === 'bob@t.test').group_ids, []);
   assert.equal(await count('carry_access_targets', 'WHERE org_id = $1', [ids.team]), 1);
   assert.equal(await count('audit_logs', `WHERE event_type = 'carry_access.updated' AND org_id = $1`, [ids.team]), 1);
 

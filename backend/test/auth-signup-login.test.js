@@ -30,7 +30,11 @@ test('signup creates organisation, owner user, owner membership and default poli
   assert.equal(res.status, 201, JSON.stringify(body));
   assert.equal(body.user.role, 'owner');
 
-  const claims = jwt.decode(body.token);
+  assert.equal(body.token, undefined, 'no session token leaves signup; it goes through the handoff');
+  assert.match(body.handoff_code, /^[A-Za-z0-9_-]{43}$/);
+  const handoff = await post('/api/auth/handoff', { code: body.handoff_code });
+  assert.equal(handoff.status, 200);
+  const claims = jwt.decode((await handoff.json()).token);
   assert.equal(claims.sub, String(body.user.id));
   assert.equal(claims.id, body.user.id);
   assert.equal(claims.iss, 'hellm');
@@ -104,4 +108,26 @@ test('GET /api/auth/me reports the membership role', async () => {
   const { user } = await res.json();
   assert.equal(user.role, 'owner');
   assert.equal(user.org_name, 'Signup Co');
+});
+
+test('a signup handoff code works once, expires, and is refused for garbage or deactivated users', async () => {
+  const res = await post('/api/auth/signup', { name: 'Hal', email: 'hal@handoff.test', company: 'Handoff Co', password: 'password123' });
+  const { handoff_code: code, user } = await res.json();
+  assert.equal((await post('/api/auth/handoff', { code })).status, 200);
+  const again = await post('/api/auth/handoff', { code });
+  assert.equal(again.status, 401, 'single use');
+  assert.equal((await again.json()).code, 'handoff_invalid');
+  assert.equal((await post('/api/auth/handoff', { code: 'x'.repeat(43) })).status, 401);
+  assert.equal((await post('/api/auth/handoff', {})).status, 401);
+
+  const { createHandoff } = require('../src/services/handoff');
+  const fresh = await db.withTransaction((c) => createHandoff(c, user.id));
+  await db.query(`UPDATE auth_handoffs SET expires_at = NOW() - INTERVAL '1 second' WHERE used_at IS NULL`);
+  assert.equal((await post('/api/auth/handoff', { code: fresh })).status, 401, 'expired');
+
+  const live = await db.withTransaction((c) => createHandoff(c, user.id));
+  await db.query(`UPDATE users SET status = 'inactive' WHERE id = $1`, [user.id]);
+  assert.equal((await post('/api/auth/handoff', { code: live })).status, 401, 'deactivated');
+  const { rows } = await db.query('SELECT code_hash FROM auth_handoffs WHERE user_id = $1', [user.id]);
+  assert.ok(rows.every(r => /^[0-9a-f]{64}$/.test(r.code_hash)), 'only hashes are stored');
 });

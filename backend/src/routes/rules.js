@@ -1,6 +1,9 @@
 const express = require('express');
 const db      = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
+const { DEFAULT_RULES } = require('../services/seedOrg');
+const { confirmsOrgName } = require('../services/confirm');
+const { logEvent } = require('../services/audit');
 
 const router = express.Router();
 
@@ -96,36 +99,36 @@ router.get('/', requireAuth, requireRole('admin'), async (req, res) => {
 // Two rules for the same keyword are allowed if their scopes differ — that's
 // how org → group → user overrides work. The duplicate guard only prevents
 // two rules of the same scope+keyword.
-async function findDuplicate(rule_type, keyword, label, orgId, scope, scopeId, excludeId = null) {
+async function findDuplicate(rule_type, keyword, label, orgId, scope, scopeId, excludeId = null, q = db.query) {
   const params = [orgId, scope];
-  let q;
+  let sql;
   const scopeIdClause = scopeId === null
     ? 'AND scope_id IS NULL'
     : `AND scope_id = $${params.push(scopeId)}`;
 
   if (rule_type === 'file') {
-    q = `SELECT id, action FROM rules WHERE org_id = $1 AND scope = $2 ${scopeIdClause} AND rule_type = 'file'`;
+    sql = `SELECT id, action FROM rules WHERE org_id = $1 AND scope = $2 ${scopeIdClause} AND rule_type = 'file'`;
   } else if (rule_type === 'pii') {
     params.push(label || null);
-    q = `SELECT id, action FROM rules WHERE org_id = $1 AND scope = $2 ${scopeIdClause} AND rule_type = 'pii' AND label = $${params.length}`;
+    sql = `SELECT id, action FROM rules WHERE org_id = $1 AND scope = $2 ${scopeIdClause} AND rule_type = 'pii' AND label = $${params.length}`;
   } else {
     params.push(keyword?.trim(), rule_type);
-    q = `SELECT id, action FROM rules WHERE org_id = $1 AND scope = $2 ${scopeIdClause} AND keyword = $${params.length - 1} AND rule_type = $${params.length}`;
+    sql = `SELECT id, action FROM rules WHERE org_id = $1 AND scope = $2 ${scopeIdClause} AND keyword = $${params.length - 1} AND rule_type = $${params.length}`;
   }
 
   if (excludeId) {
     params.push(Number(excludeId));
-    q += ` AND id != $${params.length}`;
+    sql += ` AND id != $${params.length}`;
   }
-  q += ' LIMIT 1';
+  sql += ' LIMIT 1';
 
-  const { rows } = await db.query(q, params);
+  const { rows } = await q(sql, params);
   return rows[0] || null;
 }
 
 // POST /api/rules/batch
 router.post('/batch', requireAuth, requireRole('admin'), async (req, res) => {
-  const { keywords, action, note, rule_type = 'keyword', notify = 'none', label, scope, scope_id, match_mode = 'exact' } = req.body;
+  const { keywords, action, note, rule_type = 'keyword', notify = 'none', label, scope, scope_id, match_mode = 'exact', enabled = true } = req.body;
   const orgId = req.user.org_id;
 
   if (!Array.isArray(keywords) || keywords.length === 0)
@@ -134,6 +137,7 @@ router.post('/batch', requireAuth, requireRole('admin'), async (req, res) => {
   if (!VALID_RULE_TYPES.includes(rule_type)) return res.status(400).json({ error: 'invalid rule_type' });
   if (!VALID_NOTIFY.includes(notify))        return res.status(400).json({ error: 'invalid notify' });
   if (!VALID_MATCH_MODES.includes(match_mode)) return res.status(400).json({ error: 'match_mode must be exact or contains' });
+  if (typeof enabled !== 'boolean') return res.status(400).json({ error: 'enabled must be a boolean' });
   { const e = lengthError({ label, note }); if (e) return res.status(400).json({ error: e }); }
   if (keywords.some(k => typeof k === 'string' && k.length > MAX_LEN.keyword))
     return res.status(400).json({ error: 'keyword too long' });
@@ -151,9 +155,9 @@ router.post('/batch', requireAuth, requireRole('admin'), async (req, res) => {
       const dup = await findDuplicate(rule_type, trimmed, label, orgId, resolved.scope, resolved.scope_id);
       if (dup) { skipped.push({ keyword: trimmed, existing_id: dup.id }); continue; }
       const { rows } = await db.query(
-        `INSERT INTO rules (org_id, keyword, action, note, rule_type, notify, label, scope, scope_id, match_mode)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
-        [orgId, trimmed, action, note || null, rule_type, notify, label || null, resolved.scope, resolved.scope_id, match_mode]
+        `INSERT INTO rules (org_id, keyword, action, note, rule_type, notify, label, scope, scope_id, match_mode, enabled)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
+        [orgId, trimmed, action, note || null, rule_type, notify, label || null, resolved.scope, resolved.scope_id, match_mode, enabled]
       );
       inserted.push(rows[0]);
     }
@@ -166,7 +170,7 @@ router.post('/batch', requireAuth, requireRole('admin'), async (req, res) => {
 
 // POST /api/rules
 router.post('/', requireAuth, requireRole('admin'), async (req, res) => {
-  const { keyword, action, note, rule_type = 'keyword', notify = 'none', label, scope, scope_id, match_mode = 'exact' } = req.body;
+  const { keyword, action, note, rule_type = 'keyword', notify = 'none', label, scope, scope_id, match_mode = 'exact', enabled = true } = req.body;
   const orgId = req.user.org_id;
 
   if (!keyword || !action) return res.status(400).json({ error: 'keyword and action are required' });
@@ -174,6 +178,7 @@ router.post('/', requireAuth, requireRole('admin'), async (req, res) => {
   if (!VALID_RULE_TYPES.includes(rule_type)) return res.status(400).json({ error: 'invalid rule_type' });
   if (!VALID_NOTIFY.includes(notify))        return res.status(400).json({ error: 'invalid notify' });
   if (!VALID_MATCH_MODES.includes(match_mode)) return res.status(400).json({ error: 'match_mode must be exact or contains' });
+  if (typeof enabled !== 'boolean') return res.status(400).json({ error: 'enabled must be a boolean' });
   { const e = lengthError({ keyword, label, note }); if (e) return res.status(400).json({ error: e }); }
 
   let resolved;
@@ -189,12 +194,92 @@ router.post('/', requireAuth, requireRole('admin'), async (req, res) => {
       });
     }
     const { rows } = await db.query(
-      `INSERT INTO rules (org_id, keyword, action, note, rule_type, notify, label, scope, scope_id, match_mode)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
-      [orgId, keyword.trim(), action, note || null, rule_type, notify, label || null, resolved.scope, resolved.scope_id, match_mode]
+      `INSERT INTO rules (org_id, keyword, action, note, rule_type, notify, label, scope, scope_id, match_mode, enabled)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
+      [orgId, keyword.trim(), action, note || null, rule_type, notify, label || null, resolved.scope, resolved.scope_id, match_mode, enabled]
     );
     res.status(201).json({ rule: rows[0] });
   } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// PATCH /api/rules/bulk  { ids, enabled?, scope?, scope_id? }
+// Pause, resume or re-scope several rules in one transaction. A scope change that
+// would duplicate a rule already in the target scope (or another selected rule)
+// POST /api/rules/reset  { confirm: <organisation name> }
+// Deletes every rule in the org and restores the starter set, in one
+// transaction. Violations keep their history (rule_id becomes NULL). Audited.
+router.post('/reset', requireAuth, requireRole('admin'), async (req, res) => {
+  const orgId = req.user.org_id;
+  try {
+    const out = await db.withTransaction(async (client) => {
+      if (!(await confirmsOrgName(client, orgId, req.body?.confirm))) return null;
+      const { rowCount } = await client.query('DELETE FROM rules WHERE org_id = $1', [orgId]);
+      for (const r of DEFAULT_RULES) {
+        await client.query(
+          `INSERT INTO rules (org_id, keyword, action, note, rule_type, label, scope) VALUES ($1, $2, $3, $4, $5, $6, 'org')`,
+          [orgId, r.keyword, r.action, r.note, r.rule_type, r.label]
+        );
+      }
+      await logEvent({ client, req, orgId, userId: req.user.id, eventType: 'rules.reset', resourceType: 'organisation', resourceId: orgId, details: { removed: rowCount, restored: DEFAULT_RULES.length } });
+      return { removed: rowCount, restored: DEFAULT_RULES.length };
+    });
+    if (!out) return res.status(400).json({ error: 'Type the organisation name to confirm', code: 'confirmation_required' });
+    res.json(out);
+  } catch (err) {
+    console.error('[rules] reset failed:', err.message);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// fails as a whole with 409 and the conflicting keywords.
+router.patch('/bulk', requireAuth, requireRole('admin'), async (req, res) => {
+  const { ids, enabled, scope, scope_id } = req.body || {};
+  const orgId = req.user.org_id;
+  if (!Array.isArray(ids) || ids.length === 0 || ids.length > 500) return res.status(400).json({ error: 'ids must be an array of 1 to 500 rule ids' });
+  const validIds = [...new Set(ids.map(Number).filter((id) => Number.isInteger(id) && id > 0))];
+  if (validIds.length === 0) return res.status(400).json({ error: 'no valid ids provided' });
+  if (enabled === undefined && scope === undefined) return res.status(400).json({ error: 'Nothing to update' });
+  if (enabled !== undefined && typeof enabled !== 'boolean') return res.status(400).json({ error: 'enabled must be a boolean' });
+
+  let resolved = null;
+  if (scope !== undefined) {
+    try { resolved = await resolveScope(scope, scope_id, orgId); }
+    catch (msg) { return res.status(400).json({ error: msg }); }
+  }
+
+  try {
+    const result = await db.withTransaction(async (client) => {
+      const { rows: targets } = await client.query(
+        'SELECT * FROM rules WHERE org_id = $1 AND id = ANY($2::int[]) ORDER BY id FOR UPDATE', [orgId, validIds]
+      );
+      const q = client.query.bind(client);
+      const conflicts = [];
+      for (const r of targets) {
+        const fields = [], values = [];
+        let i = 1;
+        if (enabled !== undefined) { fields.push(`enabled=$${i++}`); values.push(enabled); }
+        if (resolved) {
+          const dup = await findDuplicate(r.rule_type, r.keyword, r.label, orgId, resolved.scope, resolved.scope_id, r.id, q);
+          if (dup) { conflicts.push(r.rule_type === 'file' ? 'file upload' : r.label || r.keyword); continue; }
+          fields.push(`scope=$${i++}`); values.push(resolved.scope);
+          fields.push(`scope_id=$${i++}`); values.push(resolved.scope_id);
+        }
+        values.push(r.id, orgId);
+        await client.query(`UPDATE rules SET ${fields.join(',')} WHERE id=$${i} AND org_id=$${i + 1}`, values);
+      }
+      if (conflicts.length) {
+        const err = new Error('conflict'); err.conflicts = conflicts; throw err;
+      }
+      return { updated: targets.length };
+    });
+    res.json(result);
+  } catch (err) {
+    if (err.conflicts) {
+      return res.status(409).json({ error: `Already in that scope: ${err.conflicts.join(', ')}`, conflicts: err.conflicts });
+    }
     console.error(err);
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -206,11 +291,12 @@ router.patch('/:id', requireAuth, requireRole('admin'), async (req, res) => {
   if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'Invalid rule id' });
   const orgId = req.user.org_id;
 
-  const { keyword, action, note, rule_type, notify, label, scope, scope_id, match_mode } = req.body;
+  const { keyword, action, note, rule_type, notify, label, scope, scope_id, match_mode, enabled } = req.body;
   if (action    && !VALID_ACTIONS.includes(action))       return res.status(400).json({ error: 'invalid action' });
   if (rule_type && !VALID_RULE_TYPES.includes(rule_type)) return res.status(400).json({ error: 'invalid rule_type' });
   if (notify    && !VALID_NOTIFY.includes(notify))        return res.status(400).json({ error: 'invalid notify' });
   if (match_mode !== undefined && !VALID_MATCH_MODES.includes(match_mode)) return res.status(400).json({ error: 'match_mode must be exact or contains' });
+  if (enabled !== undefined && typeof enabled !== 'boolean') return res.status(400).json({ error: 'enabled must be a boolean' });
   { const e = lengthError({ keyword, label, note }); if (e) return res.status(400).json({ error: e }); }
 
   const fields = [], values = [];
@@ -222,6 +308,7 @@ router.patch('/:id', requireAuth, requireRole('admin'), async (req, res) => {
   if (notify    !== undefined) { fields.push(`notify=$${i++}`);    values.push(notify); }
   if (label     !== undefined) { fields.push(`label=$${i++}`);     values.push(label || null); }
   if (match_mode !== undefined) { fields.push(`match_mode=$${i++}`); values.push(match_mode); }
+  if (enabled !== undefined) { fields.push(`enabled=$${i++}`); values.push(enabled); }
 
   if (scope !== undefined) {
     let resolved;

@@ -43,7 +43,8 @@ function startApp() {
       const { port } = server.address();
       resolve({
         baseUrl: `http://127.0.0.1:${port}`,
-        close: () => new Promise((r) => server.close(r)),
+        // Waits for alert work started by requests before the pool is closed.
+        close: async () => { await new Promise((r) => server.close(r)); await require('../src/services/alerts').settled(); },
       });
     });
   });

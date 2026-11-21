@@ -1,321 +1,245 @@
 <div align="center">
 
-<img src="assets/hellm.png" alt="heLLM" width="120"/>
+<img src="assets/hellm.png" alt="heLLM" width="112"/>
 
-### Enterprise Prompt Security for the Age of AI
+# heLLM
 
-**by heLLM**
+**Open source AI TRiSM for the enterprise.**
 
-Intercept. Redact. Enforce.
+[Website](https://hellm.io) · [Console](https://app.hellm.io) · [Deployment guide](docs/DEPLOY.md)
 
----
-
-![Chrome Extension](https://img.shields.io/badge/Chrome-Extension-4285F4?logo=googlechrome&logoColor=white)
-![Node.js](https://img.shields.io/badge/Node.js-18+-339933?logo=nodedotjs&logoColor=white)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16+-4169E1?logo=postgresql&logoColor=white)
+![Chrome extension](https://img.shields.io/badge/Chrome-MV3_extension-4285F4?logo=googlechrome&logoColor=white)
+![Node.js](https://img.shields.io/badge/Node.js-22-339933?logo=nodedotjs&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
 ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)
-![License](https://img.shields.io/badge/License-MIT-lightgrey)
 
 </div>
 
----
+heLLM enforces data loss prevention across every major AI assistant, in real time, before a single character of sensitive content leaves your organisation.
 
-## Overview
-
-**heLLM** is an enterprise-grade browser extension and management platform that enforces data-loss prevention (DLP) policies across all major AI assistants — in real time, before any sensitive content leaves the organisation.
-
-It sits between the employee and the LLM, scanning every outbound prompt for keywords, PII patterns, code snippets, and custom regex rules. Violations are blocked, warned, silently logged, or automatically redacted — with every event captured in a centralised audit dashboard.
+It sits between the employee and the LLM, scanning every outbound prompt for keywords, PII patterns, code snippets, and custom regular expressions. Violations are blocked, warned, silently logged, or automatically redacted, with every event captured in a centralised audit dashboard.
 
 ---
 
-## Platform Coverage
+## Contents
 
-| Platform | Domain | Hard Block | Warn | Redact | Upload Block | Status |
-|---|---|:---:|:---:|:---:|:---:|:---:|
-| Claude | claude.ai | ✅ | ✅ | ✅ | ✅ | **Tested** |
-| ChatGPT | chatgpt.com | ✅ | ✅ | ✅ | ✅ | **Tested** |
-| Gemini | gemini.google.com | ✅ | ✅ | ✅ | ✅ | **Tested** |
-| Microsoft Copilot | copilot.microsoft.com | ⚠️ | ⚠️ | ⚠️ | ⚠️ | 🚧 Work in Progress |
-| DeepSeek | chat.deepseek.com | ⚠️ | ⚠️ | ⚠️ | ⚠️ | 🚧 Work in Progress |
-| Perplexity | perplexity.ai | ⚠️ | ⚠️ | ⚠️ | ⚠️ | 🚧 Work in Progress |
-
-> ✅ Tested and verified &nbsp;·&nbsp; ⚠️ Implemented but not yet fully tested &nbsp;·&nbsp; 🚧 Work in Progress
+- [Why heLLM](#why-hellm)
+- [How it works](#how-it-works)
+- [Capabilities](#capabilities)
+- [Supported AI tools](#supported-ai-tools)
+- [Admin console](#admin-console)
+- [Security model](#security-model)
+- [Architecture](#architecture)
+- [Getting started](#getting-started)
+- [Configuration](#configuration)
+- [Testing and CI](#testing-and-ci)
+- [Deployment](#deployment)
+- [Repository layout](#repository-layout)
 
 ---
+
+## Why heLLM
+
+Employees paste customer records, credentials, source code and contracts into AI assistants every day. Network DLP cannot see inside an encrypted chat session, and banning AI tools outright pushes usage into personal accounts.
+
+heLLM enforces policy where the prompt is written: in the browser, on the AI tool's own page, before the message is sent. Security teams keep visibility and control; employees keep using the tools that make them productive.
+
+## How it works
+
+1. **An administrator defines policy** in the heLLM console: what to look for, what to do when it is found, and who the rule applies to.
+2. **The heLLM Guard extension** in each employee's browser fetches that policy and refreshes it every minute.
+3. **Every outbound prompt is checked** on the page itself as the employee presses send, including pasted text and file uploads.
+4. **The configured action is applied** immediately: the message is stopped, the employee is warned, the matched text is masked, or the event is recorded silently.
+5. **Every match is reported** to the console, where it can be reviewed, resolved, exported and, if configured, emailed to the security team.
+
+## Capabilities
+
+### Enforcement actions
+
+| Action | Effect |
+|---|---|
+| **Block** | The message is stopped before it is sent. |
+| **Warn** | The employee sees what matched and decides whether to continue. |
+| **Redact** | The matched text is masked before the message leaves the browser. |
+| **Silent log** | The message is sent unchanged and the match is recorded. |
+
+### Rule types
+
+| Type | Detects |
+|---|---|
+| **Keyword** | Words or phrases, matched as whole words or anywhere inside text. |
+| **PII** | Built-in identifiers (US SSN, payment card, email, phone, passport, bank account, Aadhaar) or custom patterns. |
+| **File upload** | Files attached, dropped or pasted into an AI tool, including its file picker. |
+| **Code** | Source code fragments such as `DROP TABLE` or `eval(`. |
+| **Regex** | Any custom regular expression, tested in the console before it is saved. |
+
+Rules apply to everyone, to a group or to an individual, and the most specific rule wins. Rules can be paused without being deleted, and every change reaches connected browsers within a minute.
+
+### Platform access control
+
+Each AI tool can be **allowed**, put on **warn** (a notice on every visit), or **blocked** outright, with an optional redirect to an approved internal tool.
+
+### Carry
+
+Employees can carry a conversation from one AI tool into another. Every transfer is checked against the same rules before it leaves the browser: a Block match stops it, Redact rules mask the copy, and every transfer is recorded. Administrators decide who may carry: everyone, selected groups, or selected users.
+
+### Managed rollout
+
+On managed Chrome profiles, the extension can be force-installed and signed in with an **enrolment key** delivered through Google Admin or Microsoft Intune, so employees never handle a password. Enrolled sessions can never open the admin console.
+
+## Supported AI tools
+
+| AI tool | Domain | Status |
+|---|---|---|
+| Claude | claude.ai | Verified |
+| ChatGPT | chatgpt.com | Verified |
+| Gemini | gemini.google.com | Verified |
+| Microsoft Copilot | copilot.microsoft.com | Supported, verification in progress |
+| DeepSeek | chat.deepseek.com | Supported, verification in progress |
+| Perplexity | perplexity.ai | Supported, verification in progress |
+
+Administrators can add further platforms to the console for access tracking. Enforcement runs on the domains listed above.
+
+## Admin console
+
+The console at [app.hellm.io](https://app.hellm.io) is where security teams run heLLM.
+
+| Area | What it does |
+|---|---|
+| **Overview** | Violations today, this week and this month; trend by action; security posture; recent events; top AI tools, matched terms and users. |
+| **Violations** | Filter by status, action, AI tool and user; open any event in a side panel showing what the user typed, what reached the AI tool, the rule that fired and a full timeline; resolve, dismiss, annotate and export. |
+| **Rules** | Create, pause, scope and bulk-edit rules; reset to the starter set. |
+| **LLM control** | Allow, warn or block each AI tool and see its recent activity. |
+| **Carry access** | Turn Carry on or off and preview exactly who can use it before saving. |
+| **Users and groups** | Invite members individually or by CSV, assign roles and groups, and see who is protected by a signed-in extension. |
+| **Settings** | Organisation details, email alerts per action, enrolment keys, and data reset with typed confirmation. |
+
+## Security model
+
+The data heLLM handles often contains the very secrets it exists to protect, so security is a design constraint, not a feature.
+
+- **Tenant isolation.** Every tenant table carries an organisation id; every read and write is scoped to the caller's organisation, which is always taken from the signed token, never from the request.
+- **Explicit authorisation.** Every administrative route declares a role gate. Signing in proves who you are; it never grants what you may do.
+- **Fail closed.** If the policy service cannot identify the caller, it returns an error rather than an empty policy, and the extension keeps its last known good policy.
+- **No secrets in transit to inboxes.** Alert emails describe the event and link to the console; they never contain the captured text.
+- **Hardened credentials.** Passwords are hashed with bcrypt; temporary passwords and keys come from a cryptographically secure generator; enrolment keys and sign-in handoff codes are stored only as hashes.
+- **Output encoding.** Policy and user-supplied strings are encoded before they reach the page or an email.
+- **Audited, confirmed destructive actions.** Clearing violation data or resetting rules requires typing the organisation name and is written to the audit log.
 
 ## Architecture
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                        EMPLOYEE BROWSER                      │
-│                                                             │
-│   ┌────────────────────────────────────────────────────┐   │
-│   │              heLLM Chrome Extension                 │   │
-│   │                                                    │   │
-│   │  ┌──────────┐   ┌──────────┐   ┌──────────────┐  │   │
-│   │  │ content  │   │ policy   │   │   popup UI   │  │   │
-│   │  │   .js    │◄──│  cache   │   │  (settings)  │  │   │
-│   │  │          │   │          │   └──────────────┘  │   │
-│   │  │ scan ──► │   └────┬─────┘                      │   │
-│   │  │ block    │        │ fetch every 60s             │   │
-│   │  │ warn     │        │                             │   │
-│   │  │ redact   │        │                             │   │
-│   └──┴──────────┴────────┼─────────────────────────────┘   │
-│                          │ violations logged                 │
-└──────────────────────────┼──────────────────────────────────┘
-                           │
-                    ┌──────▼──────────────────────┐
-                    │      heLLM Backend           │
-                    │   Node.js + Express          │
-                    │   JWT Auth · REST API        │
-                    │                              │
-                    │  ┌───────────────────────┐  │
-                    │  │     PostgreSQL 16+     │  │
-                    │  │  rules · llms          │  │
-                    │  │  violations · settings │  │
-                    │  └───────────────────────┘  │
-                    └──────────────┬───────────────┘
-                                   │
-                    ┌──────────────▼───────────────┐
-                    │      heLLM Dashboard          │
-                    │   React + Tailwind CSS        │
-                    │                               │
-                    │  Dashboard · Rules · LLMs     │
-                    │  Violations · Settings        │
-                    └───────────────────────────────┘
+ Employee browser                         heLLM cloud
+┌────────────────────────────┐          ┌──────────────────────────────┐
+│ heLLM Guard (Chrome MV3)    │  policy  │ API (Node.js, Express)       │
+│                             │◄─────────│  /api/policy  every 60 s     │
+│  content script ── scans ──►│          │  /api/violations             │
+│  each prompt on the page    │ events   │  /api/transfers, /contexts   │
+│  background ── reports ────►│─────────►│                              │
+│  popup ── sign-in, Carry    │          │  email alerts (Resend)       │
+└────────────────────────────┘          └──────────────┬───────────────┘
+                                                       │
+ Security team                                          ▼
+┌────────────────────────────┐   REST    ┌──────────────────────────────┐
+│ Admin console (React, Vite) │◄────────►│ PostgreSQL                   │
+│ app.hellm.io                │          │  tenants, rules, violations, │
+└────────────────────────────┘          │  audit log                   │
+                                         └──────────────────────────────┘
 ```
 
----
-
-## Tech Stack
-
-| Layer | Technology |
+| Component | Stack |
 |---|---|
-| Browser Extension | Chrome Manifest V3, Vanilla JS, MutationObserver |
-| Backend | Node.js 18+, Express 4, JWT, `pg` |
-| Database | PostgreSQL 16+ |
-| Dashboard | React 18, Vite, Tailwind CSS, Recharts |
+| `backend/` | Node.js 22, Express, PostgreSQL via `pg` with plain SQL migrations, JWT authentication |
+| `dashboard/` | React 18, Vite, a token-based design system in `src/styles/console.css` |
+| `extension/` | Chrome Manifest V3, vanilla JavaScript bundled with esbuild |
 
----
-
-## Project Structure
-
-```
-heLLM/
-├── extension/
-│   ├── src/
-│   │   ├── manifest.json      # MV3 manifest — host permissions, alarms
-│   │   ├── content.js         # Core DLP engine injected into LLM pages
-│   │   ├── background.js      # Service worker — violation relay, policy sync
-│   │   ├── popup.html/js/css  # Extension popup UI (login + status)
-│   ├── build.mjs              # esbuild config (dev/production URL substitution)
-│   ├── icons/                 # Extension icons (16/48/128)
-│   └── dist/                  # Built extension (load this in Chrome)
-│
-├── backend/
-│   ├── src/
-│   │   ├── app.js             # Express entry point
-│   │   ├── db.js              # pg Pool singleton
-│   │   ├── middleware/
-│   │   │   └── auth.js        # JWT requireAuth middleware
-│   │   ├── routes/
-│   │   │   ├── auth.js        # POST /api/auth/login
-│   │   │   ├── policy.js      # GET  /api/policy  (no auth — for extension)
-│   │   │   ├── rules.js       # CRUD /api/rules
-│   │   │   ├── llms.js        # CRUD /api/llms
-│   │   │   ├── violations.js  # POST/GET /api/violations
-│   │   │   └── dashboard.js   # GET  /api/dashboard
-│   │   └── migrations/        # Numbered SQL migration files + run.js
-│   └── package.json
-│
-└── dashboard/
-    ├── src/
-    │   ├── pages/
-    │   │   ├── Dashboard.jsx  # Stats, charts, recent violations
-    │   │   ├── Rules.jsx      # Rule management with PII presets
-    │   │   ├── LLMs.jsx       # Per-LLM status controls
-    │   │   ├── Violations.jsx # Filterable audit log + CSV export
-    │   │   └── Settings.jsx   # Org config + API key
-    │   └── components/
-    └── package.json
-```
-
----
-
-## Getting Started
+## Getting started
 
 ### Prerequisites
 
-- Node.js 18+
-- PostgreSQL 16+
+- Node.js 22 or later
+- PostgreSQL 16
+- Google Chrome
+
+### 1. API
 
 ```bash
-# macOS
-brew install postgresql@16 && brew services start postgresql@16
-```
-
----
-
-### 1 — Backend
-
-```bash
-createdb hellm
-
 cd backend
+cp .env.example .env          # then set JWT_SECRET and the database settings
 npm install
-cp .env.example .env
+npm run migrate               # applies every pending migration
+ADMIN_EMAIL=you@company.com ADMIN_PASSWORD='a-strong-password' npm run create-admin
+npm run dev                   # http://localhost:3000
 ```
 
-Edit `backend/.env`:
-
-```env
-DB_HOST=localhost
-DB_PORT=5432
-DB_NAME=hellm
-DB_USER=<your-macos-username>
-DB_PASSWORD=
-
-JWT_SECRET=<long-random-string>
-JWT_EXPIRES_IN=7d
-PORT=3000
-```
-
-```bash
-# Run all migrations (schema + seed data)
-npm run migrate
-
-# Start server
-npm run dev        # with auto-reload
-npm start          # production
-```
-
-Server: **http://localhost:3000**
-
-Default admin: `admin@hellm.local` / `admin123` — **change immediately.**
-
----
-
-### 2 — Dashboard
+### 2. Admin console
 
 ```bash
 cd dashboard
 npm install
-npm run dev
+npm run dev                   # http://localhost:5173, proxies /api to :3000
 ```
 
-Dashboard: **http://localhost:5173**
+Sign in with the administrator you created.
 
----
-
-### 3 — Chrome Extension
+### 3. Browser extension
 
 ```bash
 cd extension
 npm install
-npm run dev          # build for localhost
-npm run build        # build for production (api.hellm.io)
+npm run dev                   # builds dist/ against http://localhost:3000
 ```
 
-1. Open Chrome → `chrome://extensions`
-2. Enable **Developer mode** (top-right toggle)
-3. Click **Load unpacked** → select the `extension/dist/` folder
-4. Click the heLLM icon → sign in with your dashboard credentials
-5. Navigate to any supported LLM
+Open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked**, and select `extension/dist`. To test managed enrolment locally, follow [docs/LOCAL-MANAGED-TESTING.md](docs/LOCAL-MANAGED-TESTING.md).
 
-The extension fetches policy automatically every 60 seconds.
+## Configuration
 
----
+The API reads its configuration from environment variables. It refuses to start without a real `JWT_SECRET` and a reachable database.
 
-## Enforcement Actions
-
-| Action | User Experience | Violation Logged |
-|---|---|:---:|
-| `hard_block` | Red banner — prompt prevented from sending | ✅ |
-| `warn` | Amber modal — user must confirm before proceeding | ✅ |
-| `silent_log` | No UI feedback — event captured invisibly | ✅ |
-| `redact` | Sensitive content replaced with `[REDACTED]` — sanitised prompt sent | ✅ |
-
----
-
-## Rule Types
-
-| Type | Description | Example |
+| Variable | Required | Purpose |
 |---|---|---|
-| `keyword` | Exact substring match (case-insensitive) | `salary`, `confidential` |
-| `pii` | Built-in PII regex pattern | SSN, credit card, phone, email |
-| `regex` | Custom regular expression | `\bProject\s?X\b` |
-| `code` | Source code and credential patterns | API keys, tokens |
-| `file` | File path and name patterns | `/etc/passwd`, `*.pem` |
+| `DATABASE_URL` | Yes, or the `DB_*` settings | PostgreSQL connection string. |
+| `JWT_SECRET` | Yes | Signs session tokens. At least 32 random characters. |
+| `JWT_EXPIRES_IN` | No | Console session lifetime. Default `7d`. |
+| `RESEND_API_KEY` | For email | Sends invitations, password resets and violation alerts. |
+| `RESEND_FROM_EMAIL` | No | Sender address for email. |
+| `CONSOLE_URL` | No | Console address used in email links. Default `https://app.hellm.io`. |
+| `FRONTEND_URL` | No | An extra origin allowed to call the API. |
+| `SETUP_SECRET` | First run only | Unlocks the one-time setup endpoint that creates the first administrator. |
+| `PORT` | No | Default `3000`. |
 
----
+See [`backend/.env.example`](backend/.env.example) for the full list.
 
-## API Reference
-
-| Method | Endpoint | Auth | Description |
-|---|---|:---:|---|
-| `POST` | `/api/auth/login` | — | Obtain JWT |
-| `GET` | `/api/policy` | — | Active rules + LLM list (extension use) |
-| `GET` | `/api/rules` | ✓ | List all rules |
-| `POST` | `/api/rules` | ✓ | Create rule |
-| `POST` | `/api/rules/batch` | ✓ | Bulk create rules |
-| `PATCH` | `/api/rules/:id` | ✓ | Update rule |
-| `DELETE` | `/api/rules/:id` | ✓ | Delete rule |
-| `DELETE` | `/api/rules/bulk` | ✓ | Bulk delete rules |
-| `GET` | `/api/llms` | — | List LLMs with status |
-| `POST` | `/api/llms` | ✓ | Add LLM |
-| `PATCH` | `/api/llms/:id` | ✓ | Update LLM status |
-| `GET` | `/api/violations` | ✓ | Query violations (filters: action, from, to) |
-| `POST` | `/api/violations` | — | Log a violation |
-| `GET` | `/api/dashboard` | ✓ | Aggregated stats + chart data |
-
----
-
-## Quick cURL Reference
+## Testing and CI
 
 ```bash
-# Authenticate
-TOKEN=$(curl -s -X POST http://localhost:3000/api/auth/login \
-  -H "Content-Type: application/json" \
-  -d '{"email":"admin@hellm.local","password":"admin123"}' | \
-  python3 -c "import sys,json; print(json.load(sys.stdin)['token'])")
+# API: integration tests against a real PostgreSQL database
+cd backend
+DATABASE_URL=postgresql://localhost:5432/hellm_test PGSSLMODE=disable npm run migrate
+DATABASE_URL=postgresql://localhost:5432/hellm_test PGSSLMODE=disable NODE_ENV=test npm test
 
-# List rules
-curl -H "Authorization: Bearer $TOKEN" http://localhost:3000/api/rules
-
-# Create a rule
-curl -X POST http://localhost:3000/api/rules \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"keyword":"salary","action":"hard_block","rule_type":"keyword","note":"No comp data to LLMs"}'
-
-# Query violations
-curl -H "Authorization: Bearer $TOKEN" \
-  "http://localhost:3000/api/violations?action=hard_block&limit=20"
-
-# Block an LLM
-curl -X PATCH http://localhost:3000/api/llms/5 \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"status":"blocked"}'
+# Extension: unit tests
+cd extension && npm test
 ```
 
----
+Every push to `main` runs the deploy gate in [`.github/workflows/deploy-gate.yml`](.github/workflows/deploy-gate.yml): migrations on an empty database, the full API and extension test suites, production builds of the console and extension, and an upgrade from the previous commit's schema.
 
-## Roadmap
+## Deployment
 
-| Version | Target | Features |
-|---|---|---|
-| v0.9 | Current | Core DLP engine, Claude + ChatGPT + Gemini tested, redact action, label system |
-| v1.0 | Q2 2026 | Full test coverage for Copilot, DeepSeek, Perplexity · Firefox support |
-| v1.1 | Q3 2026 | SSO/SAML, per-user policy profiles, LLM response scanning |
-| v2.0 | Q4 2026 | Cloud-managed policy, team dashboards, SIEM integrations |
+The API and console deploy automatically from `main`; the API applies pending migrations on every start. The extension is released manually through the Chrome Web Store. Read [docs/DEPLOY.md](docs/DEPLOY.md) before pushing.
+
+## Repository layout
+
+```
+backend/      REST API, migrations, services and integration tests
+dashboard/    Admin console
+extension/    heLLM Guard browser extension
+docs/         Deployment, local testing and design notes
+assets/       Brand assets
+```
 
 ---
 
 <div align="center">
-
-Built with purpose by **heLLM**
-
-*Because what goes into an AI matters as much as what comes out.*
-
+<sub>heLLM · <a href="https://hellm.io">hellm.io</a> · <a href="mailto:support@hellm.io">support@hellm.io</a></sub>
 </div>

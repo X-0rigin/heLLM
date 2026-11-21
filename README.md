@@ -4,7 +4,7 @@
 
 # heLLM
 
-**Open source AI TRiSM for the enterprise.**
+**AI TRiSM for the enterprise.**
 
 [Website](https://hellm.io) · [Console](https://app.hellm.io) · [Deployment guide](docs/DEPLOY.md)
 

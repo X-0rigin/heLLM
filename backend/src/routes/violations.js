@@ -126,6 +126,14 @@ router.post('/', requireAuth, async (req, res) => {
 
     // Belt-and-braces: ensure rule_id (if given) belongs to the caller's org.
     let safeRuleIdScoped = safeRuleId;
+    // File-upload events carry no rule id; link them to the org's file rule so
+    // the console shows them as file violations.
+    if (!safeRuleIdScoped && keyword === 'file_upload') {
+      const { rows: [fileRule] } = await db.query(
+        `SELECT id FROM rules WHERE org_id = $1 AND rule_type = 'file' ORDER BY id LIMIT 1`, [orgId]
+      );
+      safeRuleIdScoped = fileRule?.id ?? null;
+    }
     if (safeRuleIdScoped) {
       const ruleCheck = await db.query(
         'SELECT 1 FROM rules WHERE id = $1 AND org_id = $2',

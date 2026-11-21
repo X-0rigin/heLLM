@@ -34,7 +34,7 @@ router.get('/', requireAuth, async (req, res) => {
         [orgId]
       ),
       db.query(
-        `SELECT id, keyword, action, rule_type, label
+        `SELECT id, keyword, action, rule_type, label, match_mode
          FROM rules
          WHERE org_id = $1 AND (scope = 'org' OR scope IS NULL)
          ORDER BY id ASC`,
@@ -49,7 +49,7 @@ router.get('/', requireAuth, async (req, res) => {
     let groupRules = [];
     if (groupIds.length > 0) {
       const gRes = await db.query(
-        `SELECT id, keyword, action, rule_type, label
+        `SELECT id, keyword, action, rule_type, label, match_mode
          FROM rules
          WHERE org_id = $1 AND scope = 'group' AND scope_id = ANY($2::int[])`,
         [orgId, groupIds]
@@ -59,7 +59,7 @@ router.get('/', requireAuth, async (req, res) => {
 
     // User-scoped rules
     const userRulesRes = await db.query(
-      `SELECT id, keyword, action, rule_type, label
+      `SELECT id, keyword, action, rule_type, label, match_mode
        FROM rules
        WHERE org_id = $1 AND scope = 'user' AND scope_id = $2`,
       [orgId, userId]

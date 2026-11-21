@@ -8,6 +8,7 @@ const VALID_ACTIONS    = ['hard_block', 'warn', 'silent_log', 'redact'];
 const VALID_RULE_TYPES = ['keyword', 'pii', 'file', 'code', 'regex'];
 const VALID_NOTIFY     = ['none', 'admin', 'admin_manager'];
 const VALID_SCOPES     = ['org', 'group', 'user'];
+const VALID_MATCH_MODES = ['exact', 'contains'];
 
 // Length caps. keyword/label/note are pushed to the extension and compiled as regex
 // and rendered into the DOM there, so bound them on write (defence-in-depth against
@@ -124,7 +125,7 @@ async function findDuplicate(rule_type, keyword, label, orgId, scope, scopeId, e
 
 // POST /api/rules/batch
 router.post('/batch', requireAuth, requireRole('admin'), async (req, res) => {
-  const { keywords, action, note, rule_type = 'keyword', notify = 'none', label, scope, scope_id } = req.body;
+  const { keywords, action, note, rule_type = 'keyword', notify = 'none', label, scope, scope_id, match_mode = 'exact' } = req.body;
   const orgId = req.user.org_id;
 
   if (!Array.isArray(keywords) || keywords.length === 0)
@@ -132,6 +133,7 @@ router.post('/batch', requireAuth, requireRole('admin'), async (req, res) => {
   if (!VALID_ACTIONS.includes(action))       return res.status(400).json({ error: 'invalid action' });
   if (!VALID_RULE_TYPES.includes(rule_type)) return res.status(400).json({ error: 'invalid rule_type' });
   if (!VALID_NOTIFY.includes(notify))        return res.status(400).json({ error: 'invalid notify' });
+  if (!VALID_MATCH_MODES.includes(match_mode)) return res.status(400).json({ error: 'match_mode must be exact or contains' });
   { const e = lengthError({ label, note }); if (e) return res.status(400).json({ error: e }); }
   if (keywords.some(k => typeof k === 'string' && k.length > MAX_LEN.keyword))
     return res.status(400).json({ error: 'keyword too long' });
@@ -149,9 +151,9 @@ router.post('/batch', requireAuth, requireRole('admin'), async (req, res) => {
       const dup = await findDuplicate(rule_type, trimmed, label, orgId, resolved.scope, resolved.scope_id);
       if (dup) { skipped.push({ keyword: trimmed, existing_id: dup.id }); continue; }
       const { rows } = await db.query(
-        `INSERT INTO rules (org_id, keyword, action, note, rule_type, notify, label, scope, scope_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
-        [orgId, trimmed, action, note || null, rule_type, notify, label || null, resolved.scope, resolved.scope_id]
+        `INSERT INTO rules (org_id, keyword, action, note, rule_type, notify, label, scope, scope_id, match_mode)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+        [orgId, trimmed, action, note || null, rule_type, notify, label || null, resolved.scope, resolved.scope_id, match_mode]
       );
       inserted.push(rows[0]);
     }
@@ -164,13 +166,14 @@ router.post('/batch', requireAuth, requireRole('admin'), async (req, res) => {
 
 // POST /api/rules
 router.post('/', requireAuth, requireRole('admin'), async (req, res) => {
-  const { keyword, action, note, rule_type = 'keyword', notify = 'none', label, scope, scope_id } = req.body;
+  const { keyword, action, note, rule_type = 'keyword', notify = 'none', label, scope, scope_id, match_mode = 'exact' } = req.body;
   const orgId = req.user.org_id;
 
   if (!keyword || !action) return res.status(400).json({ error: 'keyword and action are required' });
   if (!VALID_ACTIONS.includes(action))       return res.status(400).json({ error: `action must be one of: ${VALID_ACTIONS.join(', ')}` });
   if (!VALID_RULE_TYPES.includes(rule_type)) return res.status(400).json({ error: 'invalid rule_type' });
   if (!VALID_NOTIFY.includes(notify))        return res.status(400).json({ error: 'invalid notify' });
+  if (!VALID_MATCH_MODES.includes(match_mode)) return res.status(400).json({ error: 'match_mode must be exact or contains' });
   { const e = lengthError({ keyword, label, note }); if (e) return res.status(400).json({ error: e }); }
 
   let resolved;
@@ -186,9 +189,9 @@ router.post('/', requireAuth, requireRole('admin'), async (req, res) => {
       });
     }
     const { rows } = await db.query(
-      `INSERT INTO rules (org_id, keyword, action, note, rule_type, notify, label, scope, scope_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
-      [orgId, keyword.trim(), action, note || null, rule_type, notify, label || null, resolved.scope, resolved.scope_id]
+      `INSERT INTO rules (org_id, keyword, action, note, rule_type, notify, label, scope, scope_id, match_mode)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+      [orgId, keyword.trim(), action, note || null, rule_type, notify, label || null, resolved.scope, resolved.scope_id, match_mode]
     );
     res.status(201).json({ rule: rows[0] });
   } catch (err) {
@@ -203,10 +206,11 @@ router.patch('/:id', requireAuth, requireRole('admin'), async (req, res) => {
   if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'Invalid rule id' });
   const orgId = req.user.org_id;
 
-  const { keyword, action, note, rule_type, notify, label, scope, scope_id } = req.body;
+  const { keyword, action, note, rule_type, notify, label, scope, scope_id, match_mode } = req.body;
   if (action    && !VALID_ACTIONS.includes(action))       return res.status(400).json({ error: 'invalid action' });
   if (rule_type && !VALID_RULE_TYPES.includes(rule_type)) return res.status(400).json({ error: 'invalid rule_type' });
   if (notify    && !VALID_NOTIFY.includes(notify))        return res.status(400).json({ error: 'invalid notify' });
+  if (match_mode !== undefined && !VALID_MATCH_MODES.includes(match_mode)) return res.status(400).json({ error: 'match_mode must be exact or contains' });
   { const e = lengthError({ keyword, label, note }); if (e) return res.status(400).json({ error: e }); }
 
   const fields = [], values = [];
@@ -217,6 +221,7 @@ router.patch('/:id', requireAuth, requireRole('admin'), async (req, res) => {
   if (rule_type !== undefined) { fields.push(`rule_type=$${i++}`); values.push(rule_type); }
   if (notify    !== undefined) { fields.push(`notify=$${i++}`);    values.push(notify); }
   if (label     !== undefined) { fields.push(`label=$${i++}`);     values.push(label || null); }
+  if (match_mode !== undefined) { fields.push(`match_mode=$${i++}`); values.push(match_mode); }
 
   if (scope !== undefined) {
     let resolved;

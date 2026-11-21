@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import LogoMark from './ui/LogoMark'
+import BrandMark from './ui/BrandMark'
 import { NavLink, Link } from 'react-router-dom'
 import api from '../lib/api'
 import { useAuth } from '../lib/auth'
@@ -65,9 +65,9 @@ export default function Sidebar() {
   return (
     <nav aria-label="Main" className="ds-sidebar">
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '0 6px' }}>
-        <LogoMark />
+        <BrandMark variant="tile" size={32} />
         <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.2, minWidth: 0 }}>
-          <span style={{ fontSize: 15, fontWeight: 600, letterSpacing: '0.02em' }}>heLLM</span>
+          <span style={{ fontSize: 16, fontWeight: 600, letterSpacing: '-0.03em' }}>heLLM</span>
           <span style={{ fontSize: 11, color: 'var(--ds-text-3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {user?.org_name ? `${user.org_name} workspace` : 'Workspace'}
           </span>

@@ -42,9 +42,8 @@ export default function ForgotPassword() {
 
       <div className="relative w-full max-w-sm px-4 animate-slide-up">
         <div className="text-center mb-8">
-          <img src="/hellm-logo.svg" alt="heLLM" className="mx-auto mb-3"
-            style={{ height: 72, width: 'auto', objectFit: 'contain' }} />
-          <p className="text-sm mt-1" style={{ color: 'var(--t3)' }}>Security Console</p>
+          <img src={isDark ? '/brand/hellm-lockup-dark.svg' : '/brand/hellm-lockup-light.svg'} alt="heLLM"
+            className="mx-auto" style={{ height: 40, width: 'auto' }} />
         </div>
 
         <div className="card p-6">

@@ -532,9 +532,8 @@ function showBlockOverlay(llmName, redirectUrl) {
     .hellm-logo {
       display: block;
       height: 40px;
-      width: auto;
+      width: 40px;
       margin: 0 auto 20px;
-      filter: brightness(0) invert(1);
     }
     .hellm-block-icon { font-size: 38px; display: block; margin-bottom: 14px; }
     .hellm-block-title {
@@ -564,7 +563,7 @@ function showBlockOverlay(llmName, redirectUrl) {
 
   const card = document.createElement('div');
   card.className = 'hellm-card';
-  const logoUrl = chrome.runtime.getURL('hellm-logo.png');
+  const logoUrl = chrome.runtime.getURL('brand/hellm-mark-dark.svg');
   card.innerHTML = '<img class="hellm-logo" src="' + logoUrl + '" alt="heLLM" />' +
     '<span class="hellm-block-icon">\uD83D\uDEAB</span>' +
     '<h1 class="hellm-block-title">Access Blocked</h1>' +
@@ -1163,7 +1162,7 @@ function showScanResultsModal(payload) {
   document.getElementById('hellm-scan-style')?.remove();
 
   const { matches } = payload;
-  const logoUrl = chrome.runtime.getURL('hellm-logo.png');
+  const logoUrl = chrome.runtime.getURL('brand/hellm-mark-dark.svg');
 
   // Scoped styles
   const style = document.createElement('style');
@@ -1187,7 +1186,7 @@ function showScanResultsModal(payload) {
       border-bottom:1px solid rgba(255,255,255,0.06);
     }
     #hellm-scan-modal .hellm-scan-logo {
-      height:20px;width:auto;filter:brightness(0) invert(1);flex-shrink:0;
+      height:20px;width:20px;flex-shrink:0;
     }
     #hellm-scan-modal .hellm-scan-brand {
       font-size:11px;font-weight:600;color:#9ca3af;letter-spacing:1.2px;

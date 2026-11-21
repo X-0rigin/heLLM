@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useNavigate, Link, useSearchParams } from 'react-router-dom'
 import { Eye, EyeOff, ShieldCheck, ArrowLeftRight, LineChart } from 'lucide-react'
 import { useAuth } from '../lib/auth'
-import LogoMark from '../components/ui/LogoMark'
+import BrandMark from '../components/ui/BrandMark'
 
 const FEATURES = [
   [ShieldCheck, 'Warn, redact or block by rule', 'Keywords, patterns, file uploads and code, with group and user scope.'],
@@ -51,8 +51,8 @@ export default function Login() {
     <div className="ds-signin">
       <aside className="ds-signin-brand">
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <LogoMark size={36} tile="#243129" radius={9} />
-          <span style={{ fontSize: 16, fontWeight: 600, letterSpacing: '0.04em' }}>heLLM</span>
+          <BrandMark variant="dark" size={28} />
+          <span style={{ fontSize: 18, fontWeight: 600, letterSpacing: '-0.03em' }}>heLLM</span>
         </div>
 
         <div className="ds-signin-story" style={{ display: 'flex', flexDirection: 'column', gap: 28, maxWidth: 440 }}>

@@ -1,8 +1,10 @@
 <div align="center">
 
-<img src="assets/hellm.png" alt="heLLM" width="112"/>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/brand/hellm-lockup-dark.svg">
+  <img src="assets/brand/hellm-lockup-light.svg" alt="heLLM" width="245">
+</picture>
 
-# heLLM
 
 **AI TRiSM for the enterprise.**
 
@@ -235,7 +237,7 @@ backend/      REST API, migrations, services and integration tests
 dashboard/    Admin console
 extension/    heLLM Guard browser extension
 docs/         Deployment, local testing and design notes
-assets/       Brand assets
+assets/       Brand assets; logo specification in assets/brand/LOGO.md
 ```
 
 ---

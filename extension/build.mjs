@@ -54,9 +54,10 @@ for (const f of ['popup.html', 'popup.css', 'manifest.json', 'schema.json']) {
   copyFileSync(join('src', f), join(dist, f))
 }
 
-// ── Copy assets ──────────────────────────────────────────────────────────────
-if (existsSync('hellm-logo.png')) {
-  copyFileSync('hellm-logo.png', join(dist, 'hellm-logo.png'))
+// ── Copy brand assets (source of truth: assets/brand at the repo root) ───────
+mkdirSync(join(dist, 'brand'), { recursive: true })
+for (const f of readdirSync('brand')) {
+  copyFileSync(join('brand', f), join(dist, 'brand', f))
 }
 
 // ── Copy icons ───────────────────────────────────────────────────────────────

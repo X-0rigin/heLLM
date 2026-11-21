@@ -282,7 +282,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     console.log(`[heLLM background] Redirecting tab ${tabId} to: ${redirect}`);
     chrome.tabs.update(tabId, { url: redirect });
   } else {
-    const logoUrl = chrome.runtime.getURL('hellm-logo.png');
+    const logoUrl = chrome.runtime.getURL('brand/hellm-mark-dark.svg');
     chrome.scripting.executeScript({
       target: { tabId },
       func: (llmName, logoUrl) => {
@@ -297,7 +297,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
           'color:#f9fafb', 'text-align:center', 'padding:40px',
         ].join(';');
         overlay.innerHTML = `
-          <img src="${logoUrl}" alt="heLLM" style="width:56px;height:21px;border-radius:9px;background:#fff;padding:9px;margin-bottom:24px;" onerror="this.style.display='none'"/>
+          <img src="${logoUrl}" alt="heLLM" style="width:40px;height:40px;margin-bottom:24px;" onerror="this.style.display='none'"/>
           <div style="font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:#6b7280;font-weight:600;margin-bottom:10px;">heLLM Guard</div>
           <div id="hellm-block-title" style="font-size:28px;font-weight:700;margin-bottom:12px;color:#f9fafb;"></div>
           <div style="font-size:14px;color:#6b7280;max-width:380px;line-height:1.6;margin-bottom:32px;">

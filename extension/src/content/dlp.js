@@ -1,4 +1,5 @@
 // heLLM content script — multi-LLM support
+import { ruleMatches, replaceMatches } from '../lib/matching.js';
 
 // ── Extension context guard ───────────────────────────────────────────────────
 function isExtensionValid() {
@@ -206,13 +207,39 @@ function refreshPolicy() {
         console.warn('[heLLM] refreshPolicy error:', chrome.runtime.lastError.message);
         return;
       }
-      console.log('[heLLM content] Rules loaded:', hellm_rules);
       policy = { rules: hellm_rules || [], llms: hellm_llms || [] };
       console.log(`[heLLM content] Policy received: ${policy.rules.length} rules.`);
+      syncUploadGuard();
     });
   } catch (e) {
     console.warn('[heLLM] refreshPolicy failed:', e);
   }
+}
+
+// New rules apply as soon as the background stores them, without a reload.
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && (changes.hellm_rules || changes.hellm_llms)) refreshPolicy();
+});
+
+// Switching to this tab (for example back from the console after editing a
+// rule) asks the background for a fresh policy. Throttled.
+const FOCUS_SYNC_MIN_MS = 15_000;
+let lastFocusSync = 0;
+function syncOnFocus() {
+  if (document.visibilityState !== 'visible' || !isExtensionValid()) return;
+  if (Date.now() - lastFocusSync < FOCUS_SYNC_MIN_MS) return;
+  lastFocusSync = Date.now();
+  try { chrome.runtime.sendMessage({ type: 'REFETCH_POLICY' }, () => void chrome.runtime.lastError); } catch {}
+}
+document.addEventListener('visibilitychange', syncOnFocus);
+window.addEventListener('focus', syncOnFocus);
+
+// Tells the page-world picker guard (content/picker-guard.js) whether to block.
+function syncUploadGuard() {
+  const root = document.documentElement;
+  if (!root) return;
+  if (enabled && isFileUploadBlocked()) root.dataset.hellmUploadBlocked = '1';
+  else delete root.dataset.hellmUploadBlocked;
 }
 
 // ── File-upload menu hiding ───────────────────────────────────────────────────
@@ -342,6 +369,7 @@ function reportFileViolation(description) {
       payload: {
         keyword: 'file_upload',
         action: 'hard_block',
+        rule_type: 'file',
         url: location.href,
         snippet: description,
         timestamp: new Date().toISOString(),
@@ -395,6 +423,41 @@ function attachUploadBlockers() {
         return;
       }
     }
+  }, true);
+
+  // The page-world guard blocked a programmatic picker (e.g. Claude's "+" menu).
+  let lastPickerReport = 0;
+  document.addEventListener('hellm:upload-blocked', (e) => {
+    showUploadBlockBanner();
+    if (Date.now() - lastPickerReport > 2000) {
+      lastPickerReport = Date.now();
+      reportFileViolation(`File upload attempted (${e.detail || 'file picker'})`);
+    }
+  });
+
+  // A direct click on a visible file input, or on a <label> that opens one.
+  document.addEventListener('click', (e) => {
+    if (!enabled || !isFileUploadBlocked()) return;
+    const t = e.target;
+    const input = t?.closest?.('input[type="file"]');
+    const label = t?.closest?.('label');
+    const labelled = label?.control?.type === 'file' ? label.control : null;
+    if (!input && !labelled) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    showUploadBlockBanner();
+    reportFileViolation('File picker opened');
+  }, true);
+
+  // Last line for inputs in the page: discard files that still got selected.
+  window.addEventListener('change', (e) => {
+    if (!enabled || !isFileUploadBlocked()) return;
+    const t = e.target;
+    if (t?.tagName !== 'INPUT' || t.type !== 'file' || !t.files?.length) return;
+    e.stopImmediatePropagation();
+    t.value = '';
+    showUploadBlockBanner();
+    reportFileViolation('File selected for upload');
   }, true);
 
   // Re-run hiding after clicks — uses rAF + timeouts to catch slowly-rendered menus
@@ -592,42 +655,14 @@ function showWarnBanner(rules, onProceed) {
 }
 
 // ── Redaction helpers ─────────────────────────────────────────────────────────
-function isRegexPattern(keyword) {
-  return /[\\^$.|?*+()[\]{}]/.test(keyword);
-}
-
 function matchesPattern(text, rule) {
-  try {
-    const kw = rule.keyword;
-    if (isRegexPattern(kw)) {
-      const pattern = kw.replace(/\\\\/g, '\\');
-      const regex = new RegExp(pattern, 'gi');
-      console.log('[heLLM] testing regex:', pattern);
-      return regex.test(text);
-    }
-    return text.toLowerCase().includes(kw.toLowerCase());
-  } catch (e) {
-    console.error('[heLLM] pattern error:', e, rule.keyword);
-    return false;
-  }
+  return ruleMatches(text, rule);
 }
 
 function redactMatches(text, rules) {
   let redacted = text;
   for (const rule of rules) {
-    let re;
-    try {
-      const kw = rule.keyword;
-      if (isRegexPattern(kw)) {
-        const pattern = kw.replace(/\\\\/g, '\\');
-        re = new RegExp(pattern, 'gi');
-      } else {
-        re = new RegExp(kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
-      }
-    } catch {
-      re = new RegExp(rule.keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
-    }
-    redacted = redacted.replace(re, m => '\u2588'.repeat(m.length));
+    redacted = replaceMatches(redacted, rule, m => '\u2588'.repeat(m.length));
   }
   // Also apply built-in PII patterns
   for (const { re } of PII_PATTERNS) {
@@ -764,13 +799,17 @@ function reportViolations(rules, text, action, originalText, redactedText) {
     showRefreshBanner();
     return;
   }
-  chrome.storage.local.get(['hellm_user_email', 'hellm_user_name'], ({ hellm_user_email, hellm_user_name }) => {
+  // The background adds the user's email and name; sending directly keeps a
+  // report from being lost if the page moves on (a submit, an SPA route change)
+  // before an extra storage round-trip returns.
+  {
     for (const rule of rules) {
       try {
         chrome.runtime.sendMessage({
           type: 'REPORT_VIOLATION',
           payload: {
             rule_id: rule.id,
+            rule_type: rule.rule_type,
             keyword: rule.keyword,
             action,
             url: location.href,
@@ -778,8 +817,8 @@ function reportViolations(rules, text, action, originalText, redactedText) {
             original_snippet: originalText?.slice(0, 500),
             redacted_snippet: redactedText?.slice(0, 500),
             timestamp: new Date().toISOString(),
-            user_email: hellm_user_email || null,
-            user_name:  hellm_user_name  || null,
+            user_email: null,
+            user_name:  null,
           }
         }, () => {
           if (chrome.runtime.lastError) {
@@ -794,7 +833,7 @@ function reportViolations(rules, text, action, originalText, redactedText) {
         console.warn('[heLLM] reportViolations error:', e);
       }
     }
-  });
+  }
 }
 
 // ── Input helpers ─────────────────────────────────────────────────────────────
@@ -1018,6 +1057,7 @@ function stopMenuWatcher() {
 // ── Enable / disable ──────────────────────────────────────────────────────────
 function applyEnabled(val) {
   enabled = val;
+  syncUploadGuard();
   if (val) {
     console.log('[heLLM] loaded on:', window.location.hostname);
     injectStyle();

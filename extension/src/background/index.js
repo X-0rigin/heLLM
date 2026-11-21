@@ -12,6 +12,7 @@ import { getAdapter, SOURCE_LABELS } from '../lib/adapters/index.js';
 import { estimateTokens, getBudgetStatus, TARGET_CONTEXT } from '../lib/token-budget.js';
 import { checkTransfer, scanText as scanWithRules } from '../lib/transfer-policy.js';
 import { carryBlockedReason } from '../lib/carry.js';
+import { buildViolationBody } from '../lib/violations.js';
 import { ensureEnrolled } from '../lib/enrol.js';
 
 // ── Chrome identity — auto-detect employee email ─────────────────────────────
@@ -106,20 +107,10 @@ async function fetchAndStorePolicy() {
 
 // ── Report violation ──────────────────────────────────────────────────────────
 async function reportViolation(payload) {
-  const stored = await chrome.storage.local.get([KEYS.USER_EMAIL, KEYS.USER_NAME]);
+  const stored = await chrome.storage.local.get(['hellm_user_email', 'hellm_user_name']);
 
-  const body = {
-    keyword:           payload.keyword,
-    action:            payload.action,
-    rule_type:         payload.rule_type         || 'keyword',
-    url:               payload.url               || null,
-    snippet:           payload.snippet           || null,
-    original_snippet:  payload.original_snippet  || null,
-    redacted_snippet:  payload.redacted_snippet  || null,
-    timestamp:         payload.timestamp         || null,
-    user_email:        payload.user_email        || stored[KEYS.USER_EMAIL] || null,
-    user_name:         payload.user_name         || stored[KEYS.USER_NAME]  || null,
-  };
+  const body = buildViolationBody(payload, stored);
+
 
   console.log('[heLLM background] Reporting violation:', body.keyword, '| user:', body.user_email || 'anonymous');
 

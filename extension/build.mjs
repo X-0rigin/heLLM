@@ -33,6 +33,7 @@ await build({
     background: 'src/background/index.js',
     content:    'src/content/index.js',
     popup:      'src/popup/index.js',
+    'picker-guard': 'src/content/picker-guard.js',
   },
   outdir:   dist,
   bundle:   true,

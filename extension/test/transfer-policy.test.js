@@ -43,7 +43,12 @@ test('silent_log alone allows and reports', () => {
   assert.equal(scanText('reset your password', rules)[0].count, 1);
 });
 
-test('a broken regex rule is skipped, not fatal', () => {
-  const r = checkTransfer('anything', [{ keyword: '(', action: 'hard_block' }]);
-  assert.equal(r.decision, 'allow');
+test('a keyword that is not a valid regex is matched literally, not dropped', () => {
+  assert.equal(checkTransfer('anything', [{ keyword: '(', action: 'hard_block' }]).decision, 'allow');
+  assert.equal(checkTransfer('call f( now', [{ keyword: '(', action: 'hard_block' }]).decision, 'block');
+});
+
+test('keyword rules match whole words unless set to contains', () => {
+  assert.equal(checkTransfer('hello there', [{ keyword: 'hell', action: 'hard_block' }]).decision, 'allow');
+  assert.equal(checkTransfer('hello there', [{ keyword: 'hell', action: 'hard_block', match_mode: 'contains' }]).decision, 'block');
 });

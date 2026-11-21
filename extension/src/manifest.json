@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "heLLM Guard \u2014 Enterprise AI Security",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "description": "Stop employees from leaking sensitive data to ChatGPT, Claude, and Gemini. Real-time DLP for AI tools.",
   "permissions": [
     "storage",
@@ -30,6 +30,21 @@
     "service_worker": "background.js"
   },
   "content_scripts": [
+    {
+      "matches": [
+        "https://claude.ai/*",
+        "https://chatgpt.com/*",
+        "https://gemini.google.com/*",
+        "https://copilot.microsoft.com/*",
+        "https://chat.deepseek.com/*",
+        "https://perplexity.ai/*"
+      ],
+      "js": [
+        "picker-guard.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
     {
       "matches": [
         "https://claude.ai/*",

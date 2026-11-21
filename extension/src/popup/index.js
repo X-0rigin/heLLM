@@ -1,5 +1,8 @@
 import { API_BASE as DEFAULT_API_BASE, CONSOLE_URL } from '../lib/config.js';
 import { getApiBase, getEnrolmentKey } from '../lib/managed.js';
+import { platformFromUrl } from '../lib/config.js';
+import { carryBlockedReason } from '../lib/carry.js';
+import { SOURCE_LABELS } from '../lib/adapters/index.js';
 import { KEYS } from '../lib/storage.js';
 import { buildLoginRequest, applyLoginResponse, signOut } from '../lib/session.js';
 
@@ -289,6 +292,44 @@ function setupSignOut() {
 
 // ── Main view ─────────────────────────────────────────────────────────────────
 
+// ── Carry ─────────────────────────────────────────────────────────────────────
+// One button per other platform when the active tab is a supported chat.
+async function setupCarry(tab) {
+  var section = document.getElementById('carry-section');
+  var targetsEl = document.getElementById('carry-targets');
+  var statusEl = document.getElementById('carry-status');
+  var source = platformFromUrl(tab && tab.url);
+  if (!source) { section.style.display = 'none'; return; }
+  section.style.display = '';
+  targetsEl.replaceChildren();
+  statusEl.textContent = '';
+
+  var stored = await chrome.storage.local.get(KEYS.CARRY);
+  var blocked = carryBlockedReason(stored[KEYS.CARRY]);
+  if (blocked) { statusEl.textContent = blocked; return; }
+
+  Object.keys(SOURCE_LABELS).filter(function (p) { return p !== source; }).forEach(function (target) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'carry-btn';
+    btn.textContent = SOURCE_LABELS[target];
+    btn.addEventListener('click', async function () {
+      targetsEl.querySelectorAll('button').forEach(function (b) { b.disabled = true; });
+      statusEl.textContent = 'Capturing the conversation…';
+      var r = await chrome.runtime.sendMessage({
+        type: 'TRANSFER_REQUEST', capture: true, target_platforms: [target], source_tab_id: tab.id,
+      }).catch(function (e) { return { ok: false, error: e.message }; });
+      if (r && r.ok) {
+        statusEl.textContent = 'Opening ' + SOURCE_LABELS[target] + '. Review the pasted context, then send it yourself.';
+      } else {
+        statusEl.textContent = (r && (r.results && r.results[0] && r.results[0].error || r.error)) || 'Carry failed.';
+        targetsEl.querySelectorAll('button').forEach(function (b) { b.disabled = false; });
+      }
+    });
+    targetsEl.appendChild(btn);
+  });
+}
+
 async function initMain(user) {
   showView('main');
 
@@ -359,6 +400,7 @@ async function initMain(user) {
   var tab    = tabs[0] || null;
   var tabUrl = tab ? tab.url || '' : '';
   var llm    = detectLLM(tabUrl);
+  setupCarry(tab).catch(function () {});
 
   if (llm) {
     llmLabel.textContent = llm.name;

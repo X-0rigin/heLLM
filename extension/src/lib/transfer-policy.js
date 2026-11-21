@@ -7,44 +7,26 @@
 //   hard_block → refuse the transfer, report the violation
 //   redact     → replace the matches, report
 //   warn / silent_log → allow, report
-// Same matching semantics as the context-menu scan and the content script:
-// a keyword containing regex metacharacters is a regex, otherwise a literal.
+// Matching is lib/matching.js, shared with the content script and the
+// right-click scan.
+
+import { findMatches, replaceMatches, isRegexKeyword } from './matching.js';
 
 const ACTION_PRIORITY = { hard_block: 4, warn: 3, redact: 2, silent_log: 1 };
 
-export function isRegexPattern(keyword) {
-  return /[\\^$.|?*+()[\]{}]/.test(keyword);
-}
-
-export function patternFor(rule) {
-  const kw = rule.keyword;
-  return isRegexPattern(kw)
-    ? new RegExp(kw, 'gi')
-    : new RegExp(kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
-}
+export const isRegexPattern = isRegexKeyword;
 
 export function scanText(text, rules) {
   const matches = [];
   for (const rule of rules || []) {
-    if (!rule?.keyword) continue;
-    try {
-      const found = text.match(patternFor(rule));
-      if (found && found.length > 0) {
-        matches.push({ rule, count: found.length, examples: found.slice(0, 3) });
-      }
-    } catch (e) {
-      console.warn('[heLLM] regex error for rule:', rule.keyword, e.message);
-    }
+    const found = findMatches(text, rule);
+    if (found.length > 0) matches.push({ rule, count: found.length, examples: found.slice(0, 3) });
   }
   return matches;
 }
 
 export function redactText(text, rules) {
-  let out = text;
-  for (const rule of rules) {
-    try { out = out.replace(patternFor(rule), '[REDACTED]'); } catch {}
-  }
-  return out;
+  return rules.reduce((out, rule) => replaceMatches(out, rule, '[REDACTED]'), text);
 }
 
 // Returns { decision: 'block' | 'allow', action, matches, text }

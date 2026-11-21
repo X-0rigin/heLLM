@@ -360,3 +360,13 @@ input:checked + .slider::before { transform: translateX(16px); }
   background: #16a34a;
   color: #fff;
 }
+
+/* Carry */
+.carry { margin: 0 12px 12px; padding: 10px; border: 1px solid #e5e7eb; border-radius: 10px; background: #fafafa; }
+.carry-title { font-size: 9px; color: #9ca3af; text-transform: uppercase; letter-spacing: 0.6px; font-weight: 500; margin-bottom: 8px; }
+.carry-targets { display: flex; gap: 6px; }
+.carry-btn { flex: 1; padding: 6px 8px; border-radius: 8px; border: 1px solid #d1d5db; background: #fff; color: #111827; font-size: 12px; font-weight: 600; cursor: pointer; }
+.carry-btn:hover:not(:disabled) { border-color: #16a34a; color: #16a34a; }
+.carry-btn:disabled { opacity: 0.5; cursor: default; }
+.carry-status { font-size: 11px; color: #6b7280; margin-top: 8px; line-height: 1.4; }
+.carry-status:empty { display: none; }

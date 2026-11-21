@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Bell, X, Check, CheckCheck } from 'lucide-react'
+import { X, Check, CheckCheck } from 'lucide-react'
 import api from '../lib/api'
 import { SeverityDot, getFriendlyKeyword, relativeTime, llmFromUrl } from '../lib/violationUtils'
 
@@ -55,12 +55,14 @@ export default function NotificationsPanel() {
   return (
     <div ref={panelRef} style={{ position: 'relative' }}>
       <button
+        type="button"
         onClick={() => setOpen(o => !o)}
-        style={{ ...iconBtnStyle, background: open ? '#f3f4f6' : 'transparent', position: 'relative' }}
-        onMouseEnter={e => e.currentTarget.style.background = '#f3f4f6'}
-        onMouseLeave={e => e.currentTarget.style.background = open ? '#f3f4f6' : 'transparent'}
+        aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'}
+        aria-expanded={open}
+        className="ds-btn icon"
+        style={{ position: 'relative', background: open ? 'var(--ds-page)' : undefined }}
       >
-        <Bell size={16} strokeWidth={2} color="#374151" />
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"><path d="M6 16v-5a6 6 0 0112 0v5l1.5 2h-15L6 16z"/><path d="M10 20a2 2 0 004 0"/></svg>
         {unreadCount > 0 && (
           <span style={{
             position: 'absolute', top: 4, right: 4,
@@ -117,7 +119,7 @@ export default function NotificationsPanel() {
               const llm    = llmFromUrl(v.url || '')
               return (
                 <div key={v.id}
-                  onClick={() => { markRead(v.id); navigate('/violations'); setOpen(false) }}
+                  onClick={() => { markRead(v.id); navigate(`/violations?id=${v.id}`); setOpen(false) }}
                   style={{
                     display: 'flex', alignItems: 'flex-start', gap: 10, padding: '10px 16px',
                     cursor: 'pointer', borderBottom: '1px solid #f9fafb',
@@ -180,11 +182,6 @@ export default function NotificationsPanel() {
   )
 }
 
-const iconBtnStyle = {
-  width: 36, height: 36, borderRadius: '50%',
-  display: 'flex', alignItems: 'center', justifyContent: 'center',
-  background: 'transparent', border: 'none', cursor: 'pointer', transition: 'background 0.15s',
-}
 
 const smallBtnStyle = {
   width: 24, height: 24, borderRadius: 6,

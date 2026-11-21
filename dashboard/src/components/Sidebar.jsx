@@ -1,72 +1,115 @@
-import { NavLink } from 'react-router-dom'
-import {
-  LayoutDashboard, Shield, Bot, Users, UsersRound, AlertTriangle,
-  ArrowLeftRight, Settings,
-} from 'lucide-react'
+import { useEffect, useState } from 'react'
+import LogoMark from './ui/LogoMark'
+import { NavLink, Link } from 'react-router-dom'
+import api from '../lib/api'
+import { useAuth } from '../lib/auth'
+import { browserTimezone } from '../lib/time'
+import StatusDot from './ui/StatusDot'
+import UserProfileDropdown from './UserProfileDropdown'
 
-const NAV = [
-  { to: '/dashboard',  label: 'Dashboard',  icon: LayoutDashboard },
-  { to: '/rules',      label: 'Rules',       icon: Shield },
-  { to: '/llms',       label: 'LLM Control', icon: Bot },
-  { to: '/users',      label: 'Users',       icon: Users },
-  { to: '/groups',     label: 'Groups',      icon: UsersRound },
-  { to: '/violations', label: 'Violations',  icon: AlertTriangle },
-  { to: '/carry-access', label: 'Carry access', icon: ArrowLeftRight },
-  { to: '/settings',   label: 'Settings',    icon: Settings },
-]
+const ICON = {
+  overview:   <><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></>,
+  violations: <><path d="M12 4l9 16H3l9-16z" /><path d="M12 10v4M12 17.5v.5" /></>,
+  rules:      <path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-3z" />,
+  llms:       <><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></>,
+  carry:      <path d="M4 8h14l-3-3M20 16H6l3 3" />,
+  users:      <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c0-3.5 3-6 6.5-6s6.5 2.5 6.5 6" /><path d="M16 4.5a3.5 3.5 0 010 7M21.5 20c0-3-2-5.2-4.8-5.8" /></>,
+  groups:     <><rect x="3" y="4" width="8" height="8" rx="2" /><rect x="13" y="12" width="8" height="8" rx="2" /><path d="M13 8h4a2 2 0 012 2v2M11 16H7a2 2 0 01-2-2v-2" /></>,
+  settings:   <><circle cx="12" cy="12" r="3" /><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8" /></>,
+}
+
+function Icon({ name }) {
+  return (
+    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+      {ICON[name]}
+    </svg>
+  )
+}
+
+function Item({ to, icon, label, count }) {
+  return (
+    <NavLink to={to} className={({ isActive }) => `ds-nav${isActive ? ' active' : ''}`}>
+      <Icon name={icon} />
+      <span style={{ flex: 1 }}>{label}</span>
+      {count > 0 && <span className="ds-nav-count" aria-label={`${count} open`}>{count}</span>}
+    </NavLink>
+  )
+}
+
+function Group({ label, children }) {
+  return (
+    <div role="group" aria-label={label} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+      {label && <div className="ds-section-label" aria-hidden="true">{label}</div>}
+      {children}
+    </div>
+  )
+}
+
+const REFRESH_MS = 60_000
 
 export default function Sidebar() {
-  return (
-    <aside style={{
-      width: 240,
-      minWidth: 240,
-      display: 'flex',
-      flexDirection: 'column',
-      height: '100%',
-      background: 'var(--sidebar-bg)',
-      borderRight: '1px solid var(--sidebar-border)',
-    }}>
+  const { user } = useAuth()
+  const [openCount, setOpenCount] = useState(0)
+  const [rules, setRules] = useState(null)
 
-      {/* Logo */}
-      <div style={{
-        height: 72,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '0 16px',
-        borderBottom: '1px solid var(--sidebar-border)',
-        flexShrink: 0,
-      }}>
-        {/* hellm-logo.svg is a 1024×1024 canvas with the mark in a sub-region
-            (x 240–850, y 340–677). Crop to the mark with a viewBox instead of
-            scaling the padded canvas past the header height. */}
-        <svg viewBox="240 340 610 337" width={66} height={36} role="img" aria-label="heLLM">
-          <image href="/hellm-logo.svg" x="0" y="0" width="1024" height="1024" />
-        </svg>
+  useEffect(() => {
+    const load = () => {
+      api.get('/violations/stats', { params: { tz: browserTimezone() } }).then(r => setOpenCount(r.data.open)).catch(() => {})
+      api.get('/rules').then(r => setRules(r.data.rules.filter(x => x.enabled).length)).catch(() => {})
+    }
+    load()
+    const t = setInterval(load, REFRESH_MS)
+    return () => clearInterval(t)
+  }, [])
+
+  return (
+    <nav aria-label="Main" className="ds-sidebar">
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '0 6px' }}>
+        <LogoMark />
+        <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.2, minWidth: 0 }}>
+          <span style={{ fontSize: 15, fontWeight: 600, letterSpacing: '0.02em' }}>heLLM</span>
+          <span style={{ fontSize: 11, color: 'var(--ds-text-3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {user?.org_name ? `${user.org_name} workspace` : 'Workspace'}
+          </span>
+        </div>
       </div>
 
-      {/* Nav */}
-      <nav style={{ flex: 1, padding: '12px 8px', display: 'flex', flexDirection: 'column', gap: 2 }}>
-        {NAV.map(({ to, label, icon: Icon }) => (
-          <NavLink
-            key={to}
-            to={to}
-            className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
-          >
-            {({ isActive }) => (
-              <>
-                <Icon
-                  size={15}
-                  className="nav-icon"
-                  style={isActive ? { color: '#16a34a' } : undefined}
-                />
-                <span>{label}</span>
-              </>
-            )}
-          </NavLink>
-        ))}
-      </nav>
+      <Group>
+        <Item to="/dashboard" icon="overview" label="Overview" />
+        <Item to="/violations" icon="violations" label="Violations" count={openCount} />
+      </Group>
 
-    </aside>
+      <Group label="Protection">
+        <Item to="/rules" icon="rules" label="Rules" />
+        <Item to="/llms" icon="llms" label="LLM control" />
+        <Item to="/carry-access" icon="carry" label="Carry access" />
+      </Group>
+
+      <Group label="Directory">
+        <Item to="/users" icon="users" label="Users" />
+        <Item to="/groups" icon="groups" label="Groups" />
+      </Group>
+
+      <div style={{ flex: 1 }} />
+
+      <Group>
+        <Item to="/settings" icon="settings" label="Settings" />
+      </Group>
+
+      <div style={{ border: '1px solid var(--ds-border)', borderRadius: 10, padding: 12, display: 'flex', flexDirection: 'column', gap: 6, background: 'var(--ds-subtle)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, fontWeight: 600 }}>
+          <StatusDot status={rules === 0 ? 'watch' : 'ok'} />
+          <span>Browser extension</span>
+        </div>
+        <div className="ds-caption">
+          {rules === null ? 'Loading policy…'
+            : rules === 0 ? 'No rules yet. The extension has nothing to enforce.'
+            : `Enforcing ${rules} active rule${rules === 1 ? '' : 's'}.`}
+        </div>
+        <Link to="/rules" className="ds-link" style={{ fontSize: 12 }}>Manage rules</Link>
+      </div>
+
+      <UserProfileDropdown variant="sidebar" />
+    </nav>
   )
 }

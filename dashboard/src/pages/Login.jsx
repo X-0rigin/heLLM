@@ -1,216 +1,124 @@
 import { useState } from 'react'
-import { useNavigate, Link } from 'react-router-dom'
+import { useNavigate, Link, useSearchParams } from 'react-router-dom'
+import { Eye, EyeOff, ShieldCheck, ArrowLeftRight, LineChart } from 'lucide-react'
 import { useAuth } from '../lib/auth'
-import { useTheme } from '../lib/theme'
-import { Lock, Mail, AlertCircle, Sun, Moon, Shield } from 'lucide-react'
+import LogoMark from '../components/ui/LogoMark'
+
+const FEATURES = [
+  [ShieldCheck, 'Warn, redact or block by rule', 'Keywords, patterns, file uploads and code, with group and user scope.'],
+  [ArrowLeftRight, 'Carry conversations between tools', 'Every transfer is checked against the same rules before it leaves.'],
+  [LineChart, 'One console for the whole workspace', 'Violations, platforms, users and access in one place.'],
+]
+
+// Message for a failed sign-in, from the API's status and code.
+function signInError(err) {
+  const status = err.response?.status
+  const data = err.response?.data ?? {}
+  if (!err.response) return 'Could not reach heLLM. Check your connection and try again.'
+  if (status === 429) return 'Too many attempts. Wait a few minutes, then try again.'
+  if (status === 403 && data.code === 'user_inactive') return 'This account has been deactivated. Ask your workspace owner to reactivate it.'
+  if (status === 403) return 'This account uses the browser extension only. Ask your workspace owner if you need console access.'
+  if (status === 401 || status === 400) return 'That email and password do not match an account.'
+  return data.error || 'Sign-in failed. Try again.'
+}
 
 export default function Login() {
-  const { login }       = useAuth()
-  const { isDark, toggle } = useTheme()
-  const navigate        = useNavigate()
-  const [email, setEmail]       = useState('')
+  const { login } = useAuth()
+  const navigate = useNavigate()
+  const [params] = useSearchParams()
+  const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [error, setError]       = useState(null) // null | { title, message, blocked }
-  const [loading, setLoading]   = useState(false)
+  const [show, setShow] = useState(false)
+  const [persist, setPersist] = useState(false)
+  const [error, setError] = useState(params.get('error') === 'invalid_token' ? 'That sign-in link has expired or was already used. Sign in with the email and password you just chose.' : null)
+  const [loading, setLoading] = useState(false)
 
-  async function handleSubmit(e) {
+  async function submit(e) {
     e.preventDefault()
     setError(null)
+    if (!email.trim() || !password) { setError('Enter your work email and password.'); return }
     setLoading(true)
     try {
-      await login(email, password)
+      await login(email.trim(), password, { persist })
       navigate('/dashboard')
     } catch (err) {
-      if (err.response?.status === 403) {
-        setError({
-          title: 'Extension Only Account',
-          message: err.response.data.message || 'This account does not have Console access.',
-          blocked: true,
-        })
-      } else {
-        const msg = err.response?.data?.error || err.response?.data?.message
-        setError({
-          title: 'Invalid Credentials',
-          message: msg || 'Please check your email and password.',
-          blocked: false,
-        })
-      }
-    } finally {
+      setError(signInError(err))
       setLoading(false)
     }
   }
 
   return (
-    <div
-      className="min-h-screen flex items-center justify-center relative overflow-hidden"
-      style={{ background: 'var(--bg)' }}
-    >
-      {/* Theme toggle — top right */}
-      <button
-        onClick={toggle}
-        title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-        className="absolute top-4 right-4 w-8 h-8 rounded-lg flex items-center justify-center z-10
-                   transition-all duration-200 hover:scale-105"
-        style={{
-          background: 'var(--bg-input)',
-          border:     '1px solid var(--border-input)',
-          color:      'var(--accent)',
-        }}
-      >
-        {isDark ? <Sun size={14} /> : <Moon size={14} />}
-      </button>
-
-      {/* Background glow orbs */}
-      <div
-        className="absolute top-1/4 left-1/4 w-96 h-96 rounded-full blur-3xl pointer-events-none"
-        style={{ background: 'var(--accent-muted)' }}
-      />
-      <div className="absolute bottom-1/4 right-1/4 w-96 h-96 rounded-full blur-3xl pointer-events-none"
-           style={{ background: isDark ? 'rgba(0,255,136,0.04)' : 'rgba(0,150,255,0.04)' }} />
-
-      {/* Grid overlay */}
-      <div
-        className="absolute inset-0"
-        style={{
-          backgroundImage: `linear-gradient(var(--accent) 1px, transparent 1px),
-                            linear-gradient(90deg, var(--accent) 1px, transparent 1px)`,
-          backgroundSize: '40px 40px',
-          opacity: 0.025,
-        }}
-      />
-
-      <div className="relative w-full max-w-sm px-4 animate-slide-up">
-        {/* Logo */}
-        <div className="text-center mb-8">
-          <img
-            src="/hellm-logo.svg"
-            alt="heLLM"
-            className="mx-auto mb-3"
-            style={{ height: 72, width: 'auto', objectFit: 'contain' }}
-          />
-          <p className="text-sm mt-1" style={{ color: 'var(--t3)' }}>Security Console</p>
+    <div className="ds-signin">
+      <aside className="ds-signin-brand">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <LogoMark size={36} tile="#243129" radius={9} />
+          <span style={{ fontSize: 16, fontWeight: 600, letterSpacing: '0.04em' }}>heLLM</span>
         </div>
 
-        {/* 403 Blocked Card */}
-        {error?.blocked ? (
-          <div className="card p-6 space-y-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl flex items-center justify-center"
-                style={{ background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.15)' }}>
-                <Shield size={20} style={{ color: '#ef4444' }} />
+        <div className="ds-signin-story" style={{ display: 'flex', flexDirection: 'column', gap: 28, maxWidth: 440 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <h1 style={{ margin: 0, fontSize: 32, fontWeight: 600, letterSpacing: '-0.02em', lineHeight: 1.2 }}>Safe AI adoption, enforced in the browser.</h1>
+            <p style={{ margin: 0, fontSize: 15, color: '#B8C2BC', lineHeight: 1.55 }}>Policies run before a prompt reaches Claude, ChatGPT, Gemini and the other AI tools heLLM supports.</p>
+          </div>
+          <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 14 }}>
+            {FEATURES.map(([Icon, title, sub]) => (
+              <li key={title} style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+                <span aria-hidden="true" style={{ width: 28, height: 28, borderRadius: 7, background: '#243129', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none' }}>
+                  <Icon size={15} color="#2EB76A" strokeWidth={2} />
+                </span>
+                <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <span style={{ fontSize: 14, fontWeight: 500 }}>{title}</span>
+                  <span style={{ fontSize: 13, color: '#8F9B94' }}>{sub}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <div style={{ fontSize: 12, color: '#8F9B94', display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+          <span>heLLM console</span>
+          <a href="mailto:support@hellm.io" style={{ color: '#B8C2BC' }}>Support</a>
+        </div>
+      </aside>
+
+      <main className="ds-signin-main">
+        <div style={{ width: 400, maxWidth: '100%', display: 'flex', flexDirection: 'column', gap: 24 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <h2 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: '-0.01em' }}>Sign in to the console</h2>
+            <p className="ds-caption" style={{ margin: 0, fontSize: 13 }}>For workspace admins. Employees use the browser extension.</p>
+          </div>
+
+          <form onSubmit={submit} noValidate style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            {error && <div role="alert" style={{ fontSize: 13, color: 'var(--ds-block-fg)', background: 'var(--ds-block-bg)', borderRadius: 8, padding: '10px 12px' }}>{error}</div>}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <label htmlFor="email" className="ds-label">Work email</label>
+              <input id="email" type="email" className="ds-input ds-input-lg" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@company.com" autoComplete="username" autoFocus required />
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <label htmlFor="password" className="ds-label">Password</label>
+                <Link to="/forgot-password" className="ds-link" style={{ fontSize: 12 }}>Forgot password?</Link>
               </div>
-              <div>
-                <h2 className="font-semibold text-sm" style={{ color: 'var(--t1)' }}>{error.title}</h2>
-                <p className="text-xs mt-0.5" style={{ color: 'var(--t4)' }}>Console access restricted</p>
+              <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                <input id="password" type={show ? 'text' : 'password'} className="ds-input ds-input-lg" value={password} onChange={e => setPassword(e.target.value)}
+                  placeholder="Enter your password" autoComplete="current-password" required style={{ paddingRight: 44 }} />
+                <button type="button" className="ds-ibtn" aria-label={show ? 'Hide password' : 'Show password'} aria-pressed={show} onClick={() => setShow(s => !s)} style={{ position: 'absolute', right: 5 }}>
+                  {show ? <EyeOff size={17} /> : <Eye size={17} />}
+                </button>
               </div>
             </div>
-
-            <p className="text-sm" style={{ color: 'var(--t3)', lineHeight: 1.6 }}>
-              {error.message}
-            </p>
-
-            <div style={{ padding: '12px 14px', borderRadius: 8, background: 'var(--bg-input)', border: '1px solid var(--border-input)' }}>
-              <p className="text-xs font-semibold mb-2" style={{ color: 'var(--t3)' }}>Don't have the extension?</p>
-              <a href="https://chrome.google.com/webstore"
-                target="_blank" rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 text-xs font-semibold rounded-lg transition-all"
-                style={{ padding: '8px 16px', background: 'var(--accent)', color: 'var(--on-accent)', textDecoration: 'none' }}
-                onMouseEnter={e => e.currentTarget.style.background = 'var(--accent-hover)'}
-                onMouseLeave={e => e.currentTarget.style.background = 'var(--accent)'}
-              >
-                Install heLLM Guard
-              </a>
-            </div>
-
-            <p className="text-xs" style={{ color: 'var(--t5)' }}>
-              Need console access? Contact your administrator.
-            </p>
-
-            <button
-              onClick={() => setError(null)}
-              className="w-full py-2 rounded-lg text-xs font-medium transition-all"
-              style={{ border: '1px solid var(--border-input)', background: 'transparent', color: 'var(--t3)', cursor: 'pointer' }}
-              onMouseEnter={e => e.currentTarget.style.borderColor = 'var(--accent-border)'}
-              onMouseLeave={e => e.currentTarget.style.borderColor = 'var(--border-input)'}
-            >
-              Try a different account
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--ds-text-2)', cursor: 'pointer' }}>
+              <input type="checkbox" className="ds-check" checked={persist} onChange={e => setPersist(e.target.checked)} />
+              <span>Keep me signed in on this device</span>
+            </label>
+            <button type="submit" className="ds-btn primary" disabled={loading} style={{ height: 42, width: '100%', justifyContent: 'center', fontSize: 14 }}>
+              {loading ? 'Signing in…' : 'Sign in'}
             </button>
-          </div>
-        ) : (
-          /* Normal Login Card */
-          <div className="card p-6">
-            <h2 className="font-semibold text-sm mb-5" style={{ color: 'var(--t1)' }}>
-              Sign in to your workspace
-            </h2>
+          </form>
 
-            {error && (
-              <div className="flex items-center gap-2 p-3 rounded-lg text-sm mb-4"
-                style={{ background: 'rgba(239,68,68,0.06)', border: '1px solid rgba(239,68,68,0.15)', color: '#ef4444' }}>
-                <AlertCircle size={14} />
-                {error.message}
-              </div>
-            )}
-
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div>
-                <label className="block text-[11px] font-medium uppercase tracking-wider mb-1.5"
-                       style={{ color: 'var(--t4)' }}>
-                  Email
-                </label>
-                <div className="relative">
-                  <Mail size={14} className="absolute left-3 top-1/2 -translate-y-1/2"
-                        style={{ color: 'var(--t4)' }} />
-                  <input
-                    type="email" required
-                    value={email} onChange={e => setEmail(e.target.value)}
-                    className="field-input with-icon"
-                    placeholder="you@company.com"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-medium uppercase tracking-wider mb-1.5"
-                       style={{ color: 'var(--t4)' }}>
-                  Password
-                </label>
-                <div className="relative">
-                  <Lock size={14} className="absolute left-3 top-1/2 -translate-y-1/2"
-                        style={{ color: 'var(--t4)' }} />
-                  <input
-                    type="password" required
-                    value={password} onChange={e => setPassword(e.target.value)}
-                    className="field-input with-icon"
-                    placeholder="••••••••"
-                  />
-                </div>
-              </div>
-
-              <button
-                type="submit" disabled={loading}
-                className="w-full py-2.5 rounded-lg font-semibold text-sm mt-2
-                           active:scale-[0.99] transition-all glow-accent
-                           disabled:opacity-50 disabled:cursor-not-allowed"
-                style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}
-                onMouseEnter={e => !loading && (e.currentTarget.style.background = 'var(--accent-hover)')}
-                onMouseLeave={e => e.currentTarget.style.background = 'var(--accent)'}
-              >
-                {loading ? 'Signing in…' : 'Sign in'}
-              </button>
-            </form>
-
-            <div className="text-center mt-4">
-              <Link to="/forgot-password" className="text-xs font-medium" style={{ color: 'var(--accent)', textDecoration: 'none' }}>
-                Forgot password?
-              </Link>
-            </div>
-          </div>
-        )}
-
-        <p className="text-center text-xs mt-6" style={{ color: 'var(--t5)' }}>
-          heLLM v2.0 · Enterprise LLM Governance
-        </p>
-      </div>
+          <p className="ds-caption" style={{ margin: 0, textAlign: 'center' }}>Need an account? Ask your workspace owner to add you from Users.</p>
+        </div>
+      </main>
     </div>
   )
 }

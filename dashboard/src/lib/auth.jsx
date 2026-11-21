@@ -1,10 +1,11 @@
 import { createContext, useContext, useState, useCallback, useEffect } from 'react'
 import api from './api'
+import { getToken, setToken as storeToken, clearToken } from './tokenStore'
 
 const AuthContext = createContext(null)
 
 export function AuthProvider({ children }) {
-  const [token, setToken] = useState(() => localStorage.getItem('hellm_token'))
+  const [token, setToken] = useState(() => getToken())
   const [user,  setUser]  = useState(null)
 
   // Fetch user profile whenever token changes
@@ -15,15 +16,22 @@ export function AuthProvider({ children }) {
       .catch(() => {})
   }, [token])
 
-  const login = useCallback(async (email, password) => {
+  const login = useCallback(async (email, password, { persist = false } = {}) => {
     const { data } = await api.post('/auth/login', { email, password, source: 'console' })
-    localStorage.setItem('hellm_token', data.token)
+    storeToken(data.token, { persist })
     setToken(data.token)
     return data.token
   }, [])
 
+  // Completes a signup handoff: exchanges the single-use code for a session.
+  const redeemHandoff = useCallback(async (code) => {
+    const { data } = await api.post('/auth/handoff', { code })
+    storeToken(data.token, { persist: false })
+    setToken(data.token)
+  }, [])
+
   const logout = useCallback(() => {
-    localStorage.removeItem('hellm_token')
+    clearToken()
     setToken(null)
     setUser(null)
   }, [])
@@ -34,7 +42,7 @@ export function AuthProvider({ children }) {
   }, [token])
 
   return (
-    <AuthContext.Provider value={{ token, user, login, logout, refreshUser, isAuthed: !!token }}>
+    <AuthContext.Provider value={{ token, user, login, redeemHandoff, logout, refreshUser, isAuthed: !!token }}>
       {children}
     </AuthContext.Provider>
   )

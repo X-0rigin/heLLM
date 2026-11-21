@@ -1,682 +1,320 @@
-import { useState, useEffect } from 'react'
-import { useNavigate } from 'react-router-dom'
-import {
-  AreaChart, Area, BarChart, Bar, PieChart, Pie, Cell, Label,
-  XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, LabelList,
-} from 'recharts'
-import { AlertTriangle, Shield, Activity, TrendingUp, ChevronRight } from 'lucide-react'
+import { useEffect, useMemo, useState, useCallback } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 import api from '../lib/api'
-import { useTheme } from '../lib/theme'
-import Badge from '../components/Badge'
-import ViolationDetailModal from '../components/ViolationDetailModal'
-import { LLM_DOMAINS, SeverityDot, TypeBadge, getFriendlyKeyword } from '../lib/violationUtils'
+import { browserTimezone, relativeTime, minutesAgo } from '../lib/time'
+import { LLM_COLORS, llmName, shortPage } from '../lib/llm'
+import { exportViolationsCsv } from '../lib/exportCsv'
+import Button from '../components/ui/Button'
+import SegmentControl from '../components/ui/SegmentControl'
+import KpiCell from '../components/overview/KpiCell'
+import ActionChip from '../components/overview/ActionChip'
+import TermChip from '../components/overview/TermChip'
+import BarListRow from '../components/overview/BarList'
+import StackedBarChart from '../components/overview/StackedBarChart'
+import PostureCard from '../components/overview/PostureCard'
 
-// ── Constants ─────────────────────────────────────────────────────────────────
+const RANGES = [
+  { value: 14, label: '14d' },
+  { value: 30, label: '30d' },
+  { value: 90, label: '90d' },
+]
+const REFRESH_MS = 60_000
+const RULE_LABEL = { keyword: 'Keyword', pii: 'Pattern', regex: 'Pattern', file: 'File', code: 'Code' }
+const MAIN_LLMS = ['Claude', 'ChatGPT', 'Gemini']
 
-const PIE_COLORS = ['#16a34a', '#3b82f6', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4', '#94a3b8']
+// Internal keys shown in words.
+const termLabel = (keyword) => (keyword === 'file_upload' ? 'File upload' : keyword)
 
-const ACTION_COLORS = {
-  hard_block: '#dc2626',
-  warn:       '#d97706',
-  silent_log: '#2563eb',
-  redact:     '#0d9488',
+function delta(current, previous) {
+  const d = current - previous
+  return d > 0 ? `+${d}` : d < 0 ? `−${Math.abs(d)}` : '0'
 }
 
-const ACTION_SEVERITY = { hard_block: 4, warn: 3, redact: 2, silent_log: 1 }
-
-// ── Helpers ────────────────────────────────────────────────────────────────────
-
-function timeAgo(ts) {
-  const s = Math.floor((Date.now() - new Date(ts)) / 1000)
-  if (s < 60)    return `${s}s ago`
-  if (s < 3600)  return `${Math.floor(s / 60)}m ago`
-  if (s < 86400) return `${Math.floor(s / 3600)}h ago`
-  return `${Math.floor(s / 86400)}d ago`
+function initials(name, email) {
+  const src = (name || email || '?').trim()
+  const parts = src.split(/[\s@.]+/).filter(Boolean)
+  return (parts.length > 1 ? parts[0][0] + parts[1][0] : src.slice(0, 2)).toUpperCase()
 }
 
-function computeScore({ total_all, total_hard_block, total_rules, week, prev_week, critical_today }) {
+// Score kept from the previous Overview: rules deployed, share hard-blocked,
+// weekly trend, and a penalty for a burst of blocks today.
+function posture(data) {
+  const { kpis, active_rules: rules, range_totals: rt } = data
+  const coverage = rt.total > 0 ? rt.hard_block / rt.total : 0
+  const rising = kpis.week > kpis.prev_week_same_span
   let score = 50
-  if (total_rules >= 8)  score += 20
-  if (total_rules === 0) score -= 10
-  const blockPct = total_all > 0 ? total_hard_block / total_all : 0
-  if (blockPct >= 0.5) score += 15
-  const trendStable = prev_week === 0 ? week === 0 : week <= prev_week
-  if (trendStable) score += 15
-  if (critical_today > 5) score -= 20
-  return Math.min(100, Math.max(0, score))
+  if (rules >= 8) score += 20
+  if (rules === 0) score -= 10
+  if (coverage >= 0.5) score += 15
+  if (!rising) score += 15
+  if (kpis.blocks_today > 5) score -= 20
+  score = Math.min(100, Math.max(0, score))
+
+  const trend = rising ? 'Rising' : kpis.week < kpis.prev_week_same_span ? 'Falling' : 'Stable'
+  return {
+    score,
+    factors: [
+      { name: 'Block coverage', caption: 'Share of violations hard-blocked', value: `${Math.round(coverage * 100)}%`,
+        status: coverage >= 0.5 ? 'ok' : coverage >= 0.2 ? 'watch' : 'attention' },
+      { name: 'Active rules', caption: 'Protection rules deployed', value: String(rules),
+        status: rules >= 8 ? 'ok' : rules > 0 ? 'watch' : 'attention' },
+      { name: 'Weekly trend', caption: 'Violations compared with last week', value: trend,
+        status: rising ? 'watch' : 'ok' },
+    ],
+  }
 }
 
-function scoreColor(s) {
-  return s <= 40 ? '#dc2626' : s <= 70 ? '#d97706' : '#16a34a'
-}
-
-function scoreInterpretation(s) {
-  if (s <= 40) return 'At Risk — Immediate action recommended'
-  if (s <= 70) return 'Moderate — Some gaps remain in your security coverage'
-  return 'Strong — Your policies are actively protecting your organisation'
-}
-
-// ── Sub-components ─────────────────────────────────────────────────────────────
-
-function TrendBadge({ current, previous, periodLabel }) {
-  if (previous === undefined || previous === null) return null
-  if (previous === 0 && current === 0) {
-    return <span className="stat-card-trend-flat">→ No activity</span>
-  }
-  if (previous === 0 && current > 0) {
-    return <span className="stat-card-trend-up">↑ New activity vs {periodLabel}</span>
-  }
-  const pct = Math.round(Math.abs((current - previous) / previous) * 100)
-  if (current < previous) {
-    return <span className="stat-card-trend-down">↓ {pct}% vs {periodLabel}</span>
-  }
-  if (current === previous) {
-    return <span className="stat-card-trend-flat">→ Stable vs {periodLabel}</span>
-  }
-  return <span className="stat-card-trend-up">↑ {pct}% vs {periodLabel}</span>
-}
-
-function StatCard({ label, value, icon: Icon, colorVariant, iconBg, iconColor, trend }) {
+function Card({ label, title, action, children, padding = '18px 22px', gap = 14 }) {
   return (
-    <div className={`stat-card stat-card-${colorVariant}`}>
-      <div className="stat-card-header">
-        <p className="stat-card-label">{label}</p>
-        <div className="stat-card-icon" style={{ background: iconBg }}>
-          <Icon size={14} style={{ color: iconColor }} />
+    <section aria-label={label ?? title} className="ds-card" style={{ padding, display: 'flex', flexDirection: 'column', gap }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+        <h2 className="ds-card-title">{title}</h2>
+        {action}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+function Empty({ children }) {
+  return <p className="ds-caption" style={{ margin: 0, padding: '6px 0' }}>{children}</p>
+}
+
+const GRID = '96px 1.3fr 1.1fr 84px 90px 90px 1.3fr'
+
+function RecentTable({ rows, monthTotal }) {
+  return (
+    <section aria-label="Recent violations" className="ds-card" style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '18px 22px 14px' }}>
+        <h2 className="ds-card-title">Recent violations</h2>
+        <Link to="/violations" className="ds-link" style={{ fontSize: 13 }}>View all</Link>
+      </div>
+      <div style={{ overflowX: 'auto' }}>
+        <div role="table" aria-label="Recent violations" style={{ minWidth: 760 }}>
+          <div role="row" style={{ display: 'grid', gridTemplateColumns: GRID, gap: 12, padding: '8px 22px', borderTop: '1px solid var(--ds-hairline)', borderBottom: '1px solid var(--ds-hairline)', background: 'var(--ds-subtle)', fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ds-text-3)' }}>
+            {['Time', 'User', 'Matched', 'Rule', 'Action', 'LLM', 'Page'].map(h => <span role="columnheader" key={h}>{h}</span>)}
+          </div>
+          {rows.length === 0 && (
+            <div style={{ padding: '18px 22px' }}><Empty>No violations recorded yet.</Empty></div>
+          )}
+          {rows.map(r => {
+            const llm = llmName(r.url)
+            const who = r.user_name || r.user_email || 'Unknown user'
+            return (
+              <div role="row" key={r.id} className="ds-row" style={{ display: 'grid', gridTemplateColumns: GRID, gap: 12, alignItems: 'center', padding: '11px 22px', borderBottom: '1px solid var(--ds-hairline)', fontSize: 13 }}>
+                <span role="cell" className="ds-num" style={{ color: 'var(--ds-text-3)' }} title={new Date(r.created_at).toLocaleString()}>{relativeTime(r.created_at)}</span>
+                <span role="cell" style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                  <span aria-hidden="true" style={{ width: 24, height: 24, borderRadius: 999, background: 'var(--ds-muted)', color: 'var(--ds-text-2)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, fontWeight: 600, flex: 'none' }}>{initials(r.user_name, r.user_email)}</span>
+                  <span title={r.user_email || undefined} style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontWeight: 500 }}>{who}</span>
+                </span>
+                <span role="cell" style={{ minWidth: 0, display: 'flex' }}><TermChip>{r.rule_label && r.rule_type === 'pii' ? r.rule_label : termLabel(r.keyword)}</TermChip></span>
+                <span role="cell" style={{ color: 'var(--ds-text-2)' }}>{r.keyword === 'file_upload' ? 'File' : RULE_LABEL[r.rule_type] ?? 'Keyword'}</span>
+                <span role="cell"><ActionChip action={r.action} /></span>
+                <span role="cell" style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--ds-text-2)' }}>
+                  <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 999, background: LLM_COLORS[llm] }} />{llm}
+                </span>
+                <span role="cell" className="ds-mono" title={r.url || undefined} style={{ fontSize: 11, color: 'var(--ds-text-3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{shortPage(r.url)}</span>
+              </div>
+            )
+          })}
         </div>
       </div>
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
-        <p className="stat-card-value">{value ?? '—'}</p>
-        <div className="stat-card-trend">{trend}</div>
+      <div className="ds-caption" style={{ padding: '12px 22px' }}>
+        {rows.length === 0 ? '' : rows.length >= monthTotal
+          ? `Showing all ${monthTotal} violation${monthTotal === 1 ? '' : 's'} recorded this month.`
+          : `Showing the ${rows.length} most recent of ${monthTotal} this month.`}
       </div>
-    </div>
+    </section>
   )
 }
 
-function ChartTooltip({ active, payload, label }) {
-  if (!active || !payload?.length) return null
-  return (
-    <div style={{
-      background: '#ffffff',
-      border: '1px solid #e5e7eb',
-      borderRadius: 8,
-      padding: '8px 12px',
-      boxShadow: '0 4px 12px rgba(0,0,0,0.08)',
-    }}>
-      {label && <p style={{ color: '#9ca3af', fontSize: 11, marginBottom: 4, fontFamily: 'JetBrains Mono, monospace' }}>{label}</p>}
-      {payload.map((p, i) => (
-        <p key={i} style={{ color: p.color || p.fill || '#111827', fontSize: 12, fontFamily: 'JetBrains Mono, monospace' }}>
-          {p.name || p.dataKey}:{' '}
-          <span style={{ fontWeight: 600, color: '#111827' }}>{p.value}</span>
-        </p>
-      ))}
-    </div>
-  )
-}
-
-function SecurityGauge({ score }) {
-  const r = 70, cx = 100, cy = 92
-  const totalLen = Math.PI * r
-  const progress = (score / 100) * totalLen
-  const color    = scoreColor(score)
-  return (
-    <svg viewBox="0 0 200 100" style={{ width: '100%', maxWidth: 220 }}>
-      {/* Background track */}
-      <path
-        d={`M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`}
-        fill="none" stroke="#f3f4f6" strokeWidth={10} strokeLinecap="round"
-      />
-      {/* Filled arc */}
-      <path
-        d={`M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`}
-        fill="none" stroke={color} strokeWidth={10} strokeLinecap="round"
-        strokeDasharray={`${progress} ${totalLen}`}
-      />
-      <text x={cx} y={cy - 16} textAnchor="middle"
-        fill="#111827" fontSize={34} fontWeight={700} fontFamily="Inter, sans-serif">
-        {score}
-      </text>
-      <text x={cx} y={cy + 2} textAnchor="middle" fill="#9ca3af" fontSize={10}>
-        / 100
-      </text>
-    </svg>
-  )
-}
-
-// ── Top Offenders widget ───────────────────────────────────────────────────────
-
-const ROLE_COLOR = { admin: '#16a34a', manager: '#2563eb', employee: '#6b7280' }
-
-function violationBadgeStyle(count) {
-  if (count === 0)   return { bg: '#f3f4f6', color: '#6b7280' }
-  if (count <= 5)    return { bg: '#fffbeb', color: '#d97706' }
-  if (count <= 10)   return { bg: '#fff7ed', color: '#ea580c' }
-  return               { bg: '#fef2f2', color: '#dc2626' }
-}
-
-function userInitials(name, email) {
-  const src = name || email || '?'
-  const parts = src.trim().split(/\s+/)
-  return parts.length === 1
-    ? parts[0][0].toUpperCase()
-    : (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
-}
-
-function TopOffenders({ navigate }) {
-  const [users,   setUsers]   = useState(null)  // null = loading
-  const [failed,  setFailed]  = useState(false)
-
-  useEffect(() => {
-    api.get('/users?limit=100')
-      .then(({ data }) => {
-        const list = (data.users || data || [])
-          .filter(u => u.status !== 'inactive')
-          .sort((a, b) => (b.violation_count || 0) - (a.violation_count || 0))
-          .slice(0, 5)
-        setUsers(list)
-      })
-      .catch(() => setFailed(true))
-  }, [])
-
-  const topUsers = users ?? []
-  const loading  = users === null && !failed
-
-  return (
-    <div className="card" style={{ padding: '20px 24px', display: 'flex', flexDirection: 'column' }}>
-      {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 16 }}>
-        <div>
-          <p style={{ fontSize: 14, fontWeight: 600, color: '#111827', margin: 0 }}>Top Offenders</p>
-          <p style={{ fontSize: 11, color: '#9ca3af', margin: '2px 0 0', fontFamily: 'Inter, sans-serif' }}>
-            Users with most violations
-          </p>
-        </div>
-        <button
-          onClick={() => navigate('/users')}
-          style={{
-            display: 'flex', alignItems: 'center', gap: 2,
-            fontSize: 12, color: '#9ca3af', background: 'none',
-            border: 'none', cursor: 'pointer', padding: 0, flexShrink: 0,
-          }}
-          onMouseEnter={e => e.currentTarget.style.color = '#374151'}
-          onMouseLeave={e => e.currentTarget.style.color = '#9ca3af'}
-        >
-          View All <ChevronRight size={12} />
-        </button>
-      </div>
-
-      {/* Body */}
-      <div style={{ flex: 1 }}>
-        {loading && (
-          // Skeleton rows
-          Array.from({ length: 5 }).map((_, i) => (
-            <div key={i} style={{
-              display: 'flex', alignItems: 'center', gap: 10,
-              padding: '10px 0',
-              borderBottom: i < 4 ? '1px solid #f3f4f6' : 'none',
-            }}>
-              <div style={{ width: 32, height: 32, borderRadius: '50%', background: '#f3f4f6', flexShrink: 0 }} />
-              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 5 }}>
-                <div style={{ height: 10, width: '55%', background: '#f3f4f6', borderRadius: 4 }} />
-                <div style={{ height: 8,  width: '40%', background: '#f3f4f6', borderRadius: 4 }} />
-              </div>
-              <div style={{ width: 36, height: 20, background: '#f3f4f6', borderRadius: 99 }} />
-            </div>
-          ))
-        )}
-
-        {!loading && failed && (
-          <p style={{ fontSize: 12, color: '#9ca3af', textAlign: 'center', padding: '24px 0' }}>
-            Failed to load users
-          </p>
-        )}
-
-        {!loading && !failed && topUsers.length === 0 && (
-          <p style={{ fontSize: 12, color: '#9ca3af', textAlign: 'center', padding: '24px 0' }}>
-            No violations recorded yet
-          </p>
-        )}
-
-        {!loading && !failed && topUsers.map((u, i) => {
-          const color  = ROLE_COLOR[u.role] || '#6b7280'
-          const count  = u.violation_count || 0
-          const badge  = violationBadgeStyle(count)
-          const isLast = i === topUsers.length - 1
-          return (
-            <div
-              key={u.id}
-              onClick={() => navigate(`/users/${u.id}`)}
-              style={{
-                display: 'flex', alignItems: 'center', gap: 10,
-                padding: '10px 8px', cursor: 'pointer', borderRadius: 8,
-                borderBottom: isLast ? 'none' : '1px solid #f3f4f6',
-                margin: '0 -8px',
-                transition: 'background 0.15s',
-              }}
-              onMouseEnter={e => e.currentTarget.style.background = '#f9fafb'}
-              onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
-            >
-              {/* Avatar */}
-              <div style={{
-                width: 32, height: 32, borderRadius: '50%', flexShrink: 0,
-                background: color + '20', color,
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                fontSize: 11, fontWeight: 700, fontFamily: 'Inter, sans-serif',
-              }}>
-                {userInitials(u.name, u.email)}
-              </div>
-
-              {/* Name + email */}
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <p style={{
-                  margin: 0, fontSize: 13, fontWeight: 600, color: '#111827',
-                  fontFamily: 'Inter, sans-serif',
-                  whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
-                }}>
-                  {u.name || u.email}
-                </p>
-                {u.name && (
-                  <p style={{
-                    margin: 0, fontSize: 11, color: '#9ca3af',
-                    fontFamily: 'Inter, sans-serif',
-                    whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
-                  }}>
-                    {u.email}
-                  </p>
-                )}
-              </div>
-
-              {/* Violation count badge */}
-              <span style={{
-                flexShrink: 0,
-                padding: '2px 9px', borderRadius: 99,
-                fontSize: 11, fontWeight: 700,
-                background: badge.bg, color: badge.color,
-                fontFamily: 'JetBrains Mono, monospace',
-              }}>
-                {count}
-              </span>
-            </div>
-          )
-        })}
-      </div>
-    </div>
-  )
-}
-
-// ── Main ──────────────────────────────────────────────────────────────────────
-
-export default function Dashboard() {
-  const [data,    setData]    = useState(null)
-  const [loading, setLoading] = useState(true)
-  const [detail,  setDetail]  = useState(null)
-  useTheme()
+export default function Overview() {
   const navigate = useNavigate()
+  const [days, setDays] = useState(14)
+  const [data, setData] = useState(null)
+  const [error, setError] = useState(null)
+  const [now, setNow] = useState(Date.now())
+  const [exporting, setExporting] = useState(false)
+
+  const load = useCallback(() => {
+    api.get('/dashboard', { params: { days, tz: browserTimezone() } })
+      .then(r => { setData(r.data); setError(null) })
+      .catch(() => setError('Could not load the overview. Retrying in a minute.'))
+  }, [days])
 
   useEffect(() => {
-    api.get('/dashboard')
-      .then(r => setData(r.data))
-      .catch(console.error)
-      .finally(() => setLoading(false))
+    load()
+    const t = setInterval(load, REFRESH_MS)
+    return () => clearInterval(t)
+  }, [load])
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 30_000)
+    return () => clearInterval(t)
   }, [])
 
-  if (loading) return (
-    <div className="flex items-center justify-center h-full">
-      <div style={{ fontSize: 13, color: '#9ca3af', fontFamily: 'JetBrains Mono, monospace' }}
-           className="animate-pulse">Loading…</div>
-    </div>
-  )
-  if (!data) return (
-    <div className="flex items-center justify-center h-full">
-      <div style={{ fontSize: 13, color: '#6b7280' }}>Failed to load dashboard data.</div>
-    </div>
-  )
+  const view = useMemo(() => {
+    if (!data) return null
+    const llmRows = [...MAIN_LLMS.map(name => ({ name, count: 0 })), ...data.by_llm_week.filter(x => !MAIN_LLMS.includes(x.llm)).map(x => ({ name: x.llm, count: 0 }))]
+    for (const x of data.by_llm_week) {
+      const row = llmRows.find(r => r.name === x.llm)
+      if (row) row.count = x.count
+    }
+    const llmTotal = Math.max(1, llmRows.reduce((a, x) => a + x.count, 0))
+    const llmMax = Math.max(1, ...llmRows.map(x => x.count))
+    const termMax = Math.max(1, ...data.top_terms.map(x => x.count))
+    const chartEmpty = data.series.every(d => d.warn + d.redact + d.block === 0)
+    return {
+      llm: llmRows.map(x => ({ ...x, share: `${Math.round((x.count / llmTotal) * 100)}%`, width: `${Math.round((x.count / llmMax) * 100)}%` })),
+      terms: data.top_terms.map(x => ({ ...x, width: `${Math.round((x.count / termMax) * 100)}%` })),
+      chartEmpty,
+      posture: posture(data),
+    }
+  }, [data])
 
-  const { stats, violations_over_time, top_keywords, llm_breakdown, recent_violations } = data
-  const score    = computeScore(stats)
-  const scoreClr = scoreColor(score)
-  const totalLLM = llm_breakdown.reduce((a, d) => a + d.count, 0)
-
-  // Group by friendly name, sum counts, track most-severe action
-  const chartKeywords = Object.values(
-    top_keywords.reduce((acc, row) => {
-      const name = getFriendlyKeyword(row.keyword)
-      if (!acc[name]) {
-        acc[name] = { keyword: name, count: Number(row.count), action: row.action }
-      } else {
-        acc[name].count += Number(row.count)
-        // Keep most severe action
-        if ((ACTION_SEVERITY[row.action] || 0) > (ACTION_SEVERITY[acc[name].action] || 0)) {
-          acc[name].action = row.action
-        }
+  async function exportReport() {
+    setExporting(true)
+    try {
+      const to = new Date()
+      const from = new Date(); from.setDate(from.getDate() - (days - 1))
+      const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+      const rows = []
+      for (let offset = 0; ; offset += 200) {
+        const { data: page } = await api.get('/violations', { params: { from: iso(from), to: iso(to), limit: 200, offset } })
+        rows.push(...page.violations)
+        if (rows.length >= page.total || page.violations.length === 0) break
       }
-      return acc
-    }, {})
-  ).sort((a, b) => b.count - a.count).slice(0, 7)
-
-  const axisProps = {
-    stroke: '#e5e7eb',
-    tick: { fill: '#9ca3af', fontSize: 10, fontFamily: 'JetBrains Mono, monospace' },
-    tickLine: false,
+      exportViolationsCsv(rows, `hellm-violations-last-${days}-days-${iso(to)}.csv`)
+    } finally {
+      setExporting(false)
+    }
   }
 
+  const k = data?.kpis
   return (
-    <div style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 24 }} className="animate-fade-in">
-
-      {/* Active Rules pill */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end' }}>
-        <div style={{
-          display: 'flex', alignItems: 'center', gap: 6,
-          padding: '6px 12px', borderRadius: 8,
-          background: '#f0fdf4', border: '1px solid #bbf7d0',
-        }}>
-          <Shield size={12} style={{ color: '#16a34a' }} />
-          <span style={{ fontSize: 12, color: '#166534', fontFamily: 'JetBrains Mono, monospace' }}>
-            {stats.total_rules} active rule{stats.total_rules !== 1 ? 's' : ''}
-          </span>
+    <div className="ds-content">
+      <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: '-0.01em' }}>Overview</h1>
+          <p style={{ margin: 0, fontSize: 13, color: 'var(--ds-text-3)' }}>
+            Data protection across Claude, ChatGPT and Gemini.{data ? ` Updated ${minutesAgo(data.generated_at, now)}.` : ''}
+          </p>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <label className="ds-btn" style={{ position: 'relative', paddingRight: 34 }}>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M3 10h18M8 3v4M16 3v4" /></svg>
+            <span className="ds-sr-only">Date range</span>
+            <select value={days} onChange={e => setDays(Number(e.target.value))}
+              style={{ appearance: 'none', border: 0, background: 'transparent', font: 'inherit', color: 'inherit', cursor: 'pointer', outline: 'none' }}>
+              {RANGES.map(r => <option key={r.value} value={r.value}>Last {r.value} days</option>)}
+            </select>
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ position: 'absolute', right: 12, pointerEvents: 'none' }}><path d="M6 9l6 6 6-6" /></svg>
+          </label>
+          <Button onClick={exportReport} disabled={exporting || !data}>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"><path d="M12 4v11M7 10l5 5 5-5M4 19h16" /></svg>
+            <span>{exporting ? 'Exporting…' : 'Export report'}</span>
+          </Button>
+          <Button variant="primary" onClick={() => navigate('/rules?new=1')}>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M5 12h14" /></svg>
+            <span>New rule</span>
+          </Button>
         </div>
       </div>
 
-      {/* Stat cards */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16 }}>
-        <StatCard
-          label="Violations Today" value={stats.today}
-          icon={AlertTriangle} colorVariant="danger"
-          iconBg="rgba(220,38,38,0.08)" iconColor="#dc2626"
-          trend={<TrendBadge current={stats.today} previous={stats.yesterday} periodLabel="yesterday" />}
-        />
-        <StatCard
-          label="This Week" value={stats.week}
-          icon={TrendingUp} colorVariant="warning"
-          iconBg="rgba(217,119,6,0.08)" iconColor="#d97706"
-          trend={<TrendBadge current={stats.week} previous={stats.prev_week} periodLabel="last week" />}
-        />
-        <StatCard
-          label="This Month" value={stats.month}
-          icon={Activity} colorVariant="blue"
-          iconBg="rgba(37,99,235,0.08)" iconColor="#2563eb"
-          trend={<TrendBadge current={stats.month} previous={stats.prev_month} periodLabel="last month" />}
-        />
-        <StatCard
-          label="Critical Today" value={stats.critical_today}
-          icon={Shield} colorVariant="danger"
-          iconBg="rgba(220,38,38,0.08)" iconColor="#dc2626"
-          trend={
-            stats.critical_today > 0
-              ? <span className="stat-card-trend-up">↑ Hard blocks in last 24h</span>
-              : <span className="stat-card-trend-down">✓ No hard blocks today</span>
-          }
-        />
-      </div>
+      {error && <p role="alert" className="ds-caption" style={{ margin: 0 }}>{error}</p>}
 
-      {/* Security Score */}
-      <div className="card" style={{ padding: '20px 24px' }}>
-        <p style={{
-          fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.08em',
-          fontWeight: 600, color: '#6b7280', marginBottom: 16,
-        }}>
-          Security Posture Score
-        </p>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 32 }}>
-          <div style={{ width: 220, flexShrink: 0 }}>
-            <SecurityGauge score={score} />
-          </div>
-          <div style={{ flex: 1 }}>
-            <p style={{ fontSize: 14, fontWeight: 600, color: scoreClr, marginBottom: 16 }}>
-              {scoreInterpretation(score)}
-            </p>
-            <p style={{ fontSize: 12, color: '#9ca3af', marginBottom: 16 }}>
-              Based on active rules and violation trends
-            </p>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 16 }}>
-              {(() => {
-                const { week, prev_week, total_all, total_hard_block, total_rules } = stats
-                const blockPctDisplay = total_all > 0
-                  ? Math.round(total_hard_block / total_all * 100)
-                  : 100
+      {!data ? (
+        <div className="ds-card" style={{ padding: 22 }}><p className="ds-caption" style={{ margin: 0 }}>Loading overview…</p></div>
+      ) : (
+        <>
+          <section aria-label="Key figures" className="ds-card ds-kpis">
+            <KpiCell label="Violations today" value={k.today} note={{ text: delta(k.today, k.yesterday_same_time) }} caption="vs yesterday" />
+            <KpiCell label="This week" value={k.week} note={{ text: delta(k.week, k.prev_week_same_span) }} caption="vs last week" />
+            <KpiCell label="This month" value={k.month} note={{ text: delta(k.month, k.prev_month_same_span) }} caption="vs last month" />
+            <KpiCell label="Hard blocks today" value={k.blocks_today}
+              note={{ tone: 'positive', text: k.blocks_today === 0 ? 'No hard blocks today' : 'Stopped before sending' }} />
+          </section>
 
-                let trendLabel, trendColor
-                if (week === prev_week || (prev_week === 0 && week === 0)) {
-                  trendLabel = '→ Stable'; trendColor = '#6b7280'
-                } else if (week < prev_week) {
-                  trendLabel = '↓ Falling'; trendColor = '#16a34a'
-                } else {
-                  trendLabel = '↑ Rising';  trendColor = '#dc2626'
-                }
-
-                return [
-                  ['Block Coverage', `${blockPctDisplay}%`,  'of violations hard-blocked', '#111827'],
-                  ['Active Rules',   total_rules,             'protection rules deployed',  '#111827'],
-                  ['Weekly Trend',   trendLabel,              'violation trend this week',  trendColor],
-                ].map(([label, val, sub, valColor]) => (
-                  <div key={label} style={{ padding: '12px 16px', background: '#f9fafb', borderRadius: 8 }}>
-                    <p style={{
-                      fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.08em',
-                      fontWeight: 500, color: '#9ca3af', marginBottom: 4,
-                    }}>{label}</p>
-                    <p style={{
-                      fontSize: 18, fontWeight: 700, color: valColor, lineHeight: 1,
-                      fontFamily: 'Inter, sans-serif',
-                    }}>{val}</p>
-                    <p style={{ fontSize: 11, color: '#9ca3af', marginTop: 2 }}>{sub}</p>
-                  </div>
-                ))
-              })()}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Charts row 1: Area + Donut */}
-      <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 16 }}>
-
-        {/* Area chart — violations over time */}
-        <div className="card" style={{ padding: '20px 24px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
-            <p style={{ fontSize: 14, fontWeight: 600, color: '#111827' }}>Violation Trends</p>
-            <button
-              onClick={() => navigate('/violations')}
-              style={{
-                display: 'flex', alignItems: 'center', gap: 2,
-                fontSize: 12, color: '#9ca3af', background: 'none',
-                border: 'none', cursor: 'pointer', padding: 0,
-              }}
-              onMouseEnter={e => e.currentTarget.style.color = '#374151'}
-              onMouseLeave={e => e.currentTarget.style.color = '#9ca3af'}
-            >
-              View All <ChevronRight size={12} />
-            </button>
-          </div>
-          <ResponsiveContainer width="100%" height={200}>
-            <AreaChart data={violations_over_time}>
-              <defs>
-                <linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%"  stopColor="#16a34a" stopOpacity={0.2} />
-                  <stop offset="95%" stopColor="#16a34a" stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="#f3f4f6" vertical={false} />
-              <XAxis dataKey="date" {...axisProps} />
-              <YAxis allowDecimals={false} {...axisProps} axisLine={false} />
-              <Tooltip content={<ChartTooltip />} />
-              <Area
-                type="monotone" dataKey="count" name="violations"
-                stroke="#16a34a" strokeWidth={2} fill="url(#areaGrad)"
-                dot={false}
-                activeDot={{ r: 4, fill: '#16a34a', stroke: '#ffffff', strokeWidth: 2 }}
-              />
-            </AreaChart>
-          </ResponsiveContainer>
-        </div>
-
-        {/* Donut chart — LLM breakdown */}
-        <div className="card" style={{ padding: '20px 24px', display: 'flex', flexDirection: 'column' }}>
-          <p style={{ fontSize: 14, fontWeight: 600, color: '#111827', marginBottom: 8 }}>LLM Breakdown</p>
-          <ResponsiveContainer width="100%" height={170}>
-            <PieChart>
-              <Pie
-                data={llm_breakdown.length ? llm_breakdown : [{ llm: 'None', count: 1 }]}
-                dataKey="count" nameKey="llm"
-                cx="50%" cy="50%"
-                outerRadius={72} innerRadius={50}
-                paddingAngle={3}
-              >
-                {(llm_breakdown.length ? llm_breakdown : [{}]).map((_, i) => (
-                  <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />
-                ))}
-                <Label
-                  content={({ viewBox: { cx, cy } }) => (
-                    <g>
-                      <text x={cx} y={cy - 7} textAnchor="middle" dominantBaseline="middle"
-                        fill="#111827" fontSize={20} fontWeight={700} fontFamily="Inter, sans-serif">
-                        {totalLLM}
-                      </text>
-                      <text x={cx} y={cy + 12} textAnchor="middle" dominantBaseline="middle"
-                        fill="#9ca3af" fontSize={10}>
-                        total
-                      </text>
-                    </g>
-                  )}
-                />
-              </Pie>
-              <Tooltip content={<ChartTooltip />} />
-            </PieChart>
-          </ResponsiveContainer>
-
-          {/* Legend with favicons */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
-            {llm_breakdown.map((d, i) => (
-              <div key={d.llm} style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                <span style={{
-                  width: 8, height: 8, borderRadius: 2, flexShrink: 0,
-                  background: PIE_COLORS[i % PIE_COLORS.length],
-                }} />
-                {LLM_DOMAINS[d.llm] && (
-                  <img
-                    src={`https://www.google.com/s2/favicons?domain=${LLM_DOMAINS[d.llm]}&sz=16`}
-                    width={12} height={12} alt=""
-                    style={{ borderRadius: 2, flexShrink: 0 }}
-                    onError={e => { e.currentTarget.style.display = 'none' }}
-                  />
-                )}
-                <span style={{ fontSize: 12, color: '#374151', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {d.llm}
-                </span>
-                <span style={{ fontSize: 11, color: '#6b7280', flexShrink: 0, fontFamily: 'JetBrains Mono, monospace' }}>
-                  {d.count}
-                </span>
-                <span style={{ fontSize: 11, color: '#9ca3af', flexShrink: 0, minWidth: 32, textAlign: 'right', fontFamily: 'JetBrains Mono, monospace' }}>
-                  {totalLLM > 0 ? Math.round(d.count / totalLLM * 100) : 0}%
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* Charts row 2: Bar + Recent violations + Top Offenders */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 16 }}>
-
-        {/* Bar chart — top keywords */}
-        <div className="card" style={{ padding: '20px 24px', display: 'flex', flexDirection: 'column' }}>
-          <p style={{ fontSize: 14, fontWeight: 600, color: '#111827', marginBottom: 16 }}>Top Keywords</p>
-          <div style={{ flex: 1 }}>
-            <ResponsiveContainer width="100%" height={Math.max(180, chartKeywords.length * 56 + 40)}>
-              <BarChart data={chartKeywords} layout="vertical" margin={{ top: 5, right: 16, left: 0, bottom: 5 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f3f4f6" horizontal={false} />
-                <XAxis type="number" allowDecimals={false} {...axisProps} axisLine={false} />
-                <YAxis
-                  type="category" dataKey="keyword" {...axisProps} axisLine={false}
-                  tick={{ fill: '#374151', fontSize: 13, fontFamily: 'Inter, sans-serif' }}
-                  width={115}
-                />
-                <Tooltip content={<ChartTooltip />} />
-                <Bar dataKey="count" barSize={20} radius={[0, 4, 4, 0]}>
-                  {chartKeywords.map((entry, i) => (
-                    <Cell key={i} fill={ACTION_COLORS[entry.action] || '#6b7280'} />
-                  ))}
-                  <LabelList
-                    dataKey="count" position="right"
-                    style={{ fill: '#9ca3af', fontSize: 11, fontFamily: 'JetBrains Mono, monospace' }}
-                  />
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-          <button
-            onClick={() => navigate('/rules')}
-            style={{
-              display: 'flex', alignItems: 'center', gap: 4,
-              fontSize: 12, color: '#16a34a', background: 'none',
-              border: 'none', cursor: 'pointer', padding: '8px 0 0',
-              fontWeight: 500, alignSelf: 'flex-end',
-            }}
-            onMouseEnter={e => e.currentTarget.style.color = '#15803d'}
-            onMouseLeave={e => e.currentTarget.style.color = '#16a34a'}
-          >
-            View All Rules <ChevronRight size={12} />
-          </button>
-        </div>
-
-        {/* Recent violations feed */}
-        <div className="card" style={{ padding: '20px 24px', display: 'flex', flexDirection: 'column' }}>
-          <p style={{ fontSize: 14, fontWeight: 600, color: '#111827', marginBottom: 16 }}>Recent Violations</p>
-          <div style={{ flex: 1 }}>
-            {recent_violations.slice(0, 5).map(v => (
-              <div
-                key={v.id}
-                onClick={() => setDetail(v)}
-                style={{
-                  display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                  padding: '10px 8px', cursor: 'pointer', borderRadius: 8,
-                  borderBottom: '1px solid #f3f4f6', transition: 'background 0.15s',
-                  margin: '0 -8px',
-                }}
-                onMouseEnter={e => e.currentTarget.style.background = '#f0fdf4'}
-                onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
-              >
-                <div style={{ minWidth: 0, display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-                  <SeverityDot action={v.action} size={7} />
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                      <p style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: 12, fontWeight: 600, color: '#111827' }}>
-                        {getFriendlyKeyword(v.keyword)}
-                      </p>
-                      <TypeBadge type={v.rule_type} />
-                    </div>
-                    <p style={{ fontSize: 11, color: '#d1d5db', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 160 }}>
-                      {v.url || '—'}
-                    </p>
-                  </div>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0, marginLeft: 12 }}>
-                  <Badge value={v.action} />
-                  <span style={{ fontSize: 10, color: '#9ca3af', fontFamily: 'JetBrains Mono, monospace' }}>
-                    {timeAgo(v.created_at)}
+          <div className="ds-two-col">
+            <section aria-label="Violations over time" className="ds-card" style={{ padding: '20px 22px 18px', display: 'flex', flexDirection: 'column', gap: 18 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <h2 className="ds-card-title">Violations over time</h2>
+                  <span className="ds-caption">
+                    {view.chartEmpty ? 'No violations recorded in this period' : `Daily count by enforcement action, last ${days} days`}
                   </span>
                 </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 14, fontSize: 12, color: 'var(--ds-text-2)' }}>
+                    {[['Warn', 'var(--ds-warn-bar)'], ['Redact', 'var(--ds-redact-bar)'], ['Block', 'var(--ds-block-bar)']].map(([l, c]) => (
+                      <span key={l} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: 3, background: c }} />{l}
+                      </span>
+                    ))}
+                  </div>
+                  <SegmentControl label="Chart range" options={RANGES} value={days} onChange={setDays} />
+                </div>
               </div>
-            ))}
+              <StackedBarChart series={data.series} />
+            </section>
+
+            <PostureCard score={view.posture.score} factors={view.posture.factors} />
           </div>
-          <button
-            onClick={() => navigate('/violations')}
-            style={{
-              display: 'flex', alignItems: 'center', gap: 4,
-              fontSize: 12, color: '#16a34a', background: 'none',
-              border: 'none', cursor: 'pointer', padding: '8px 0 0',
-              fontWeight: 500, alignSelf: 'flex-end',
-            }}
-            onMouseEnter={e => e.currentTarget.style.color = '#15803d'}
-            onMouseLeave={e => e.currentTarget.style.color = '#16a34a'}
-          >
-            View All Violations <ChevronRight size={12} />
-          </button>
-        </div>
 
-        <TopOffenders navigate={navigate} />
-      </div>
+          <div className="ds-two-col" style={{ alignItems: 'start' }}>
+            <RecentTable rows={data.recent} monthTotal={k.month} />
 
-      {detail && <ViolationDetailModal v={detail} onClose={() => setDetail(null)} />}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}>
+              <Card label="Violations by LLM" title="By LLM" action={<span className="ds-caption">This week</span>}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {view.llm.map(l => (
+                    <BarListRow key={l.name} label={l.name} color={LLM_COLORS[l.name] ?? LLM_COLORS.Other} count={l.count} share={l.share} width={l.width} />
+                  ))}
+                </div>
+              </Card>
+
+              <Card title="Top matched terms" gap={12} action={<Link to="/rules" className="ds-link" style={{ fontSize: 12 }}>All rules</Link>}>
+                {view.terms.length === 0 ? <Empty>No matches in the last {days} days.</Empty> : (
+                  <div style={{ display: 'flex', flexDirection: 'column' }}>
+                    {view.terms.map(t => (
+                      <div key={t.keyword} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '8px 0', borderBottom: '1px solid var(--ds-hairline)' }}>
+                        <TermChip maxWidth="55%">{termLabel(t.keyword)}</TermChip>
+                        <div aria-hidden="true" style={{ flex: 1, height: 6, borderRadius: 999, background: 'var(--ds-muted)', overflow: 'hidden' }}>
+                          <div style={{ height: '100%', borderRadius: 999, background: 'var(--ds-accent)', width: t.width }} />
+                        </div>
+                        <span className="ds-num" style={{ fontSize: 13, fontWeight: 600, minWidth: 24, textAlign: 'right' }}>{t.count}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Card>
+
+              <Card label="Users with most violations" title="Users to review" gap={12} action={<Link to="/users" className="ds-link" style={{ fontSize: 12 }}>All users</Link>}>
+                {data.top_users.length === 0 ? <Empty>Nobody has triggered a rule in the last {days} days.</Empty> : (
+                  <div style={{ display: 'flex', flexDirection: 'column' }}>
+                    {data.top_users.map(u => {
+                      const row = (
+                        <>
+                          <span aria-hidden="true" style={{ width: 30, height: 30, borderRadius: 999, background: 'var(--ds-accent-soft)', color: 'var(--ds-accent)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 600, flex: 'none' }}>{initials(u.name, u.email)}</span>
+                          <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, flex: 1, lineHeight: 1.3 }}>
+                            <span style={{ fontSize: 13, fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: 'var(--ds-ink)' }}>{u.name || u.email}</span>
+                            {u.name && <span style={{ fontSize: 11, color: 'var(--ds-text-3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{u.email}</span>}
+                          </div>
+                          <span className="ds-num" style={{ fontSize: 12, fontWeight: 600, background: 'var(--ds-muted)', color: 'var(--ds-ink)', borderRadius: 999, padding: '2px 9px' }}>{u.count}</span>
+                        </>
+                      )
+                      const style = { display: 'flex', alignItems: 'center', gap: 10, padding: '9px 0', borderBottom: '1px solid var(--ds-hairline)', textDecoration: 'none' }
+                      return u.user_id
+                        ? <Link key={u.email} to={`/users/${u.user_id}`} className="ds-row" style={style}>{row}</Link>
+                        : <div key={u.email} style={style}>{row}</div>
+                    })}
+                  </div>
+                )}
+              </Card>
+            </div>
+          </div>
+        </>
+      )}
     </div>
   )
 }

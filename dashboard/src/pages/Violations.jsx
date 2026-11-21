@@ -1,784 +1,413 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
-import { Download, Search, X, ChevronLeft, ChevronRight, Calendar, MoreHorizontal } from 'lucide-react'
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts'
-import { SortIcon, ColFilter } from '../components/TableUtils'
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { Download, Search, MoreHorizontal, X } from 'lucide-react'
 import api from '../lib/api'
-import Badge from '../components/Badge'
-import ViolationDetailModal from '../components/ViolationDetailModal'
-import {
-  LLM_DOMAINS, llmFromUrl, relativeTime, formatFull,
-  SeverityDot, LLMIcon, TypeBadge, StatusBadge, getFriendlyKeyword,
-} from '../lib/violationUtils'
-import { LLM_COLORS, STAT_COLORS } from '../lib/colors'
+import Button from '../components/ui/Button'
+import Dialog from '../components/ui/Dialog'
+import SegmentControl from '../components/ui/SegmentControl'
+import ActionChip from '../components/overview/ActionChip'
+import BarListRow from '../components/overview/BarList'
+import StackedBarChart from '../components/overview/StackedBarChart'
+import ViolationDrawer, { Highlighted } from '../components/violations/ViolationDrawer'
+import FilterMenu from '../components/ui/FilterMenu'
+import { Toast } from '../components/Controls'
+import { TYPE_LABEL } from '../components/rules/ruleModel'
+import { LLM_COLORS, llmName } from '../lib/llm'
+import { browserTimezone, relativeTime } from '../lib/time'
+import { exportViolationsCsv } from '../lib/exportCsv'
+import { STATUS, violationRef, initials, displayUser, typedText, listNames } from '../lib/violationView'
 
-// ── CSV export ────────────────────────────────────────────────────────────────
+const RANGES = [['today', 'Today'], ['7d', '7 days'], ['14d', '14 days'], ['30d', '30 days']]
+const RANGE_DAYS = { today: 1, '7d': 7, '14d': 14, '30d': 30 }
+const RANGE_LABEL = { today: 'Today', '7d': 'Last 7 days', '14d': 'Last 14 days', '30d': 'Last 30 days' }
+const STATUS_OPTIONS = [['', 'All'], ['open', 'open'], ['resolved', 'resolved'], ['dismissed', 'dismissed']]
+const ACTION_OPTIONS = [['', 'All'], ['hard_block', 'Block'], ['warn', 'Warn'], ['redact', 'Redact'], ['silent_log', 'Log']]
+const LLM_OPTIONS = [['', 'All'], ...Object.keys(LLM_COLORS).filter(n => n !== 'Other').map(n => [n.toLowerCase(), n])]
+const PAGE_SIZES = [20, 50, 100]
+const GRID = '36px 150px 170px 100px 90px 100px minmax(0,2fr) 100px 90px 40px'
+const REFRESH_MS = 15000
+const EXPORT_CAP = 10000
 
-function exportCSV(rows) {
-  const headers = ['id', 'keyword', 'action', 'status', 'rule_type', 'url', 'snippet', 'created_at']
-  const lines = [headers.join(','), ...rows.map(r =>
-    headers.map(h => `"${(r[h] || '').toString().replace(/"/g, '""')}"`).join(',')
-  )]
-  const blob = new Blob([lines.join('\n')], { type: 'text/csv' })
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(blob)
-  a.download = `hellm-violations-${Date.now()}.csv`
-  a.click()
-}
-
-// ── Trend tooltip ──────────────────────────────────────────────────────────────
-
-function TrendTooltip({ active, payload, label }) {
-  if (!active || !payload?.length) return null
+function SummaryCell({ dot, label, value, meaning, last }) {
   return (
-    <div style={{
-      background: '#ffffff', border: '1px solid #e5e7eb',
-      borderRadius: 8, padding: '8px 12px', fontSize: 12,
-      boxShadow: '0 4px 12px rgba(0,0,0,0.08)',
-    }}>
-      <p style={{ color: '#6b7280', marginBottom: 2 }}>{label}</p>
-      <p style={{ color: '#111827', fontWeight: 600 }}>{payload[0].value} violations</p>
-    </div>
-  )
-}
-
-// ── Relative Time ─────────────────────────────────────────────────────────────
-
-function RelativeTime({ dateStr }) {
-  const [hovered, setHovered] = useState(false)
-  return (
-    <span onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}
-      title={formatFull(dateStr)}
-      style={{ cursor: 'default', color: 'var(--t5)', fontFamily: 'monospace', fontSize: 11, whiteSpace: 'nowrap' }}>
-      {hovered ? formatFull(dateStr) : relativeTime(dateStr)}
-    </span>
-  )
-}
-
-// ── Date Input ────────────────────────────────────────────────────────────────
-
-function DateInput({ value, onChange, placeholder }) {
-  return (
-    <div className="relative" style={{ minWidth: 135 }}>
-      <div className="field-input flex items-center justify-between gap-2" style={{ paddingRight: '0.5rem', pointerEvents: 'none' }}>
-        <span style={{ fontSize: 12, color: value ? 'var(--t1)' : 'var(--t5)' }}>
-          {value ? new Date(value + 'T12:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : placeholder}
-        </span>
-        <Calendar size={13} style={{ color: 'var(--t4)', flexShrink: 0 }} />
+    <div style={{ padding: '16px 22px', display: 'flex', flexDirection: 'column', gap: 8, borderRight: last ? 0 : '1px solid var(--ds-hairline)' }} className="ds-kpi">
+      <div className="ds-label" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 999, background: dot }} />{label}
       </div>
-      <input type="date" value={value} onChange={onChange}
-        style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer', width: '100%', height: '100%' }} />
+      <div className="ds-num" style={{ fontSize: 28, fontWeight: 600, letterSpacing: '-0.02em', lineHeight: 1 }}>{value ?? '—'}</div>
+      <div className="ds-caption">{meaning}</div>
     </div>
   )
 }
 
-// ── Pagination ────────────────────────────────────────────────────────────────
-
-function Pagination({ page, totalPages, onPageChange }) {
-  if (totalPages <= 1) return null
-  const range = []
-  if (totalPages <= 7) {
-    for (let i = 0; i < totalPages; i++) range.push(i)
-  } else {
-    range.push(0)
-    if (page > 2)              range.push('s')
-    for (let i = Math.max(1, page - 1); i <= Math.min(totalPages - 2, page + 1); i++) range.push(i)
-    if (page < totalPages - 3) range.push('e')
-    range.push(totalPages - 1)
-  }
-  const base = { minWidth: 32, height: 32, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '0.375rem', fontSize: 12, fontFamily: 'monospace', cursor: 'pointer', transition: 'all 0.15s' }
-  return (
-    <div className="flex items-center gap-1">
-      <button onClick={() => onPageChange(page - 1)} disabled={page === 0}
-        className="flex items-center gap-0.5 px-2.5 disabled:opacity-30"
-        style={{ ...base, border: '1px solid var(--border-input)', color: 'var(--t3)', background: 'var(--bg-input)' }}>
-        <ChevronLeft size={12} /> Prev
-      </button>
-      {range.map((p, i) =>
-        typeof p === 'string' ? (
-          <span key={p + i} style={{ color: 'var(--t5)', padding: '0 4px', fontSize: 12 }}>…</span>
-        ) : (
-          <button key={p} onClick={() => onPageChange(p)}
-            style={p === page
-              ? { ...base, background: '#2563eb', color: 'white', border: '1px solid #2563eb' }
-              : { ...base, border: '1px solid var(--border-input)', color: 'var(--t4)', background: 'var(--bg-input)' }}
-            onMouseEnter={e => { if (p !== page) e.currentTarget.style.borderColor = 'var(--accent-border)' }}
-            onMouseLeave={e => { if (p !== page) e.currentTarget.style.borderColor = 'var(--border-input)' }}>
-            {p + 1}
-          </button>
-        )
-      )}
-      <button onClick={() => onPageChange(page + 1)} disabled={page >= totalPages - 1}
-        className="flex items-center gap-0.5 px-2.5 disabled:opacity-30"
-        style={{ ...base, border: '1px solid var(--border-input)', color: 'var(--t3)', background: 'var(--bg-input)' }}>
-        Next <ChevronRight size={12} />
-      </button>
-    </div>
-  )
-}
-
-// ── Row Menu ──────────────────────────────────────────────────────────────────
-
-function RowMenu({ onView, onStatus, onExport }) {
+function RowMenu({ v, onView, onStatus, onDelete }) {
   const [open, setOpen] = useState(false)
   const ref = useRef(null)
   useEffect(() => {
-    function handler(e) { if (ref.current && !ref.current.contains(e.target)) setOpen(false) }
-    document.addEventListener('mousedown', handler)
-    return () => document.removeEventListener('mousedown', handler)
-  }, [])
-  const items = [
-    { label: 'View Details',    fn: () => onView() },
-    { label: 'Mark Resolved',   fn: () => onStatus('resolved') },
-    { label: 'Mark Dismissed',  fn: () => onStatus('dismissed') },
-    { label: 'Reopen',          fn: () => onStatus('open') },
-    { label: 'Export',          fn: () => onExport() },
-  ]
+    if (!open) return
+    const close = (e) => { if (!ref.current?.contains(e.target)) setOpen(false) }
+    const esc = (e) => { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('mousedown', close)
+    document.addEventListener('keydown', esc)
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc) }
+  }, [open])
+  const item = (label, fn, cls) => (
+    <button type="button" role="menuitem" className={cls} onClick={() => { setOpen(false); fn() }}>{label}</button>
+  )
   return (
-    <div ref={ref} style={{ position: 'relative' }} onClick={e => e.stopPropagation()}>
-      <button onClick={() => setOpen(v => !v)}
-        style={{ padding: '3px 6px', background: 'none', border: '1px solid transparent', borderRadius: 6, cursor: 'pointer', color: 'var(--t5)' }}
-        onMouseEnter={e => { e.currentTarget.style.borderColor = 'var(--border-input)'; e.currentTarget.style.color = 'var(--t2)' }}
-        onMouseLeave={e => { e.currentTarget.style.borderColor = 'transparent'; e.currentTarget.style.color = 'var(--t5)' }}>
-        <MoreHorizontal size={14} />
+    <div ref={ref} style={{ position: 'relative' }}>
+      <button type="button" className="ds-ibtn" aria-label={`More actions for violation ${violationRef(v.id)}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+        <MoreHorizontal size={16} />
       </button>
       {open && (
-        <div style={{ position: 'absolute', right: 0, top: '110%', zIndex: 200, background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 8, boxShadow: '0 8px 24px rgba(0,0,0,0.4)', minWidth: 148, padding: 4 }}>
-          {items.map(item => (
-            <button key={item.label} onClick={() => { setOpen(false); item.fn() }}
-              className="w-full text-left px-3 py-1.5 text-xs rounded-md block"
-              style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--t2)' }}
-              onMouseEnter={e => e.currentTarget.style.background = 'rgba(255,255,255,0.06)'}
-              onMouseLeave={e => e.currentTarget.style.background = 'none'}>
-              {item.label}
-            </button>
-          ))}
+        <div className="ds-menu" role="menu">
+          {item('View details', onView)}
+          {v.status === 'resolved' ? item('Reopen', () => onStatus('open')) : item('Mark resolved', () => onStatus('resolved'))}
+          {v.status !== 'dismissed' && item('Dismiss', () => onStatus('dismissed'))}
+          {item('Export', () => exportViolationsCsv([v], `hellm-${violationRef(v.id)}.csv`))}
+          {item('Delete', onDelete, 'danger')}
         </div>
       )}
     </div>
   )
-}
-
-// ── Bulk Actions Bar ──────────────────────────────────────────────────────────
-
-function BulkActionsBar({ count, onMarkStatus, onExport, onDelete, onClear }) {
-  return (
-    <div className="flex items-center gap-3 px-4 py-2 rounded-lg mb-3 text-sm flex-wrap"
-      style={{ background: 'rgba(37,99,235,0.08)', border: '1px solid rgba(37,99,235,0.2)' }}>
-      <span className="font-medium shrink-0" style={{ color: 'var(--accent)' }}>{count} selected</span>
-      <div className="flex items-center gap-2 flex-wrap">
-        <button onClick={() => onMarkStatus('resolved')} className="px-3 py-1 rounded text-xs font-medium"
-          style={{ background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.25)', color: '#10b981', cursor: 'pointer' }}>
-          Mark Resolved
-        </button>
-        <button onClick={() => onMarkStatus('dismissed')} className="px-3 py-1 rounded text-xs font-medium"
-          style={{ background: 'rgba(100,116,139,0.1)', border: '1px solid rgba(100,116,139,0.25)', color: '#94a3b8', cursor: 'pointer' }}>
-          Dismiss
-        </button>
-        <button onClick={onExport} className="px-3 py-1 rounded text-xs font-medium"
-          style={{ border: '1px solid var(--border-input)', color: 'var(--t3)', background: 'none', cursor: 'pointer' }}>
-          Export Selected
-        </button>
-        <button onClick={onDelete} className="px-3 py-1 rounded text-xs font-medium"
-          style={{ border: '1px solid rgba(239,68,68,0.3)', color: '#ef4444', background: 'none', cursor: 'pointer' }}>
-          Delete
-        </button>
-      </div>
-      <button onClick={onClear} style={{ marginLeft: 'auto', color: 'var(--t4)', background: 'none', border: 'none', cursor: 'pointer' }}>
-        <X size={14} />
-      </button>
-    </div>
-  )
-}
-
-// ── Page ──────────────────────────────────────────────────────────────────────
-
-const QUICK_DATES = [
-  { label: 'Today',    days: 0 },
-  { label: '7 days',  days: 7 },
-  { label: '30 days', days: 30 },
-]
-
-function localDateStr(d) {
-  const y   = d.getFullYear()
-  const m   = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${y}-${m}-${day}`
-}
-
-function quickDateRange(days) {
-  const now = new Date()
-  if (days === 0) return { from: localDateStr(now), to: localDateStr(now) }
-  const start = new Date(now); start.setDate(start.getDate() - days)
-  return { from: localDateStr(start), to: localDateStr(now) }
 }
 
 export default function Violations() {
-  const [stats,          setStats]          = useState({ total: 0, today: 0, critical: 0, warnings: 0 })
-  const [chartStats,     setChartStats]     = useState(null)
-  const [trendData,      setTrendData]      = useState([])
-  const [rows,           setRows]           = useState([])
-  const [total,          setTotal]          = useState(0)
-  const [loading,        setLoading]        = useState(true)
-  const [detail,         setDetail]         = useState(null)
-  const [selected,       setSelected]       = useState(new Set())
-  const [quickDate,      setQuickDate]      = useState('')
-
-  // Filters
-  const [search,          setSearch]          = useState('')
-  const [debouncedSearch, setDebouncedSearch] = useState('')
-  const [actionFilt,      setActionFilt]      = useState('')
-  const [llmFilt,         setLlmFilt]         = useState('')
-  const [typeFilt,        setTypeFilt]        = useState('')
-  const [statusFilt,      setStatusFilt]      = useState('')
-  const [from,            setFrom]            = useState('')
-  const [to,              setTo]              = useState('')
-
-  // Sort
-  const [sortCol, setSortCol] = useState('')
-  const [sortDir, setSortDir] = useState('asc')
-
-  // Pagination
-  const [page,     setPage]     = useState(0)
+  const [params, setParams] = useSearchParams()
+  const tz = useMemo(() => browserTimezone(), [])
+  const [range, setRange] = useState('14d')
+  const [summary, setSummary] = useState(null)
+  const [rows, setRows] = useState([])
+  const [total, setTotal] = useState(0)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(null)
+  const [search, setSearch] = useState('')
+  const [debounced, setDebounced] = useState('')
+  const [status, setStatus] = useState('open')
+  const [action, setAction] = useState('')
+  const [llm, setLlm] = useState('')
+  const [user, setUser] = useState('')
+  const [users, setUsers] = useState([])
+  const [page, setPage] = useState(0)
   const [pageSize, setPageSize] = useState(20)
-  const tableRef = useRef(null)
+  const [selected, setSelected] = useState(new Set())
+  const [open, setOpen] = useState(null) // the violation shown in the drawer
+  const [confirmDelete, setConfirmDelete] = useState(null)
+  const [exporting, setExporting] = useState(false)
+  const [toast, setToast] = useState(null)
+  const masterRef = useRef(null)
 
-  const filtersActive = !!(search || actionFilt || llmFilt || typeFilt || statusFilt || from || to)
-
-  function handlePageChange(newPage) {
-    setPage(newPage)
-    tableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  }
-
-  useEffect(() => {
-    const t = setTimeout(() => { setDebouncedSearch(search); setPage(0) }, 400)
-    return () => clearTimeout(t)
-  }, [search])
-
-  function mkSet(setter) { return val => { setter(val); setPage(0) } }
-
-  function clearFilters() {
-    setSearch(''); setDebouncedSearch(''); setActionFilt(''); setLlmFilt('')
-    setTypeFilt(''); setStatusFilt(''); setFrom(''); setTo(''); setQuickDate(''); setPage(0)
-  }
-
-  function applyQuickDate(q) {
-    setQuickDate(q)
-    if (!q) { setFrom(''); setTo(''); return }
-    const r = quickDateRange(Number(q))
-    setFrom(r.from); setTo(r.to); setPage(0)
-  }
-
-  // Stats + trend
-  useEffect(() => {
-    api.get('/violations/stats').then(r => setStats(r.data)).catch(console.error)
-    api.get('/violations/chart-stats').then(r => setChartStats(r.data)).catch(console.error)
-
-    // Build 14-day trend from raw violations
-    const end   = new Date()
-    const start = new Date(); start.setDate(start.getDate() - 13)
-    const bucket = {}
-    for (let i = 13; i >= 0; i--) {
-      const d = new Date(); d.setDate(d.getDate() - i)
-      bucket[localDateStr(d)] = 0
-    }
-    api.get('/violations', { params: { from: localDateStr(start), to: localDateStr(end), limit: 500 } })
-      .then(r => {
-        r.data.violations.forEach(v => {
-          const day = v.created_at?.slice(0, 10)
-          if (day && bucket[day] !== undefined) bucket[day]++
-        })
-        setTrendData(Object.entries(bucket).map(([date, count]) => ({
-          date: new Date(date + 'T12:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit' }),
-          count,
-        })))
-      })
-      .catch(console.error)
+  const notify = useCallback((message, type = 'success') => {
+    setToast({ message, type })
+    setTimeout(() => setToast(null), 3000)
   }, [])
 
-  // Violations
-  const load = useCallback((quiet = false) => {
-    if (quiet !== true) setLoading(true)
-    const params = { limit: pageSize, offset: page * pageSize }
-    if (actionFilt)      params.action    = actionFilt
-    if (statusFilt)      params.status    = statusFilt
-    if (llmFilt)         params.llm       = llmFilt.toLowerCase()
-    if (typeFilt)        params.rule_type = typeFilt
-    if (from)            params.from      = from
-    if (to)              params.to        = to
-    if (debouncedSearch) params.search    = debouncedSearch
-    api.get('/violations', { params })
-      .then(r => { setRows(r.data.violations); setTotal(r.data.total ?? 0) })
-      .catch(console.error)
-      .finally(() => setLoading(false))
-  }, [actionFilt, statusFilt, llmFilt, typeFilt, from, to, page, pageSize, debouncedSearch])
+  useEffect(() => { const t = setTimeout(() => setDebounced(search.trim()), 300); return () => clearTimeout(t) }, [search])
+  useEffect(() => { setPage(0); setSelected(new Set()) }, [range, debounced, status, action, llm, user, pageSize])
 
-  useEffect(() => { load() }, [load])
+  useEffect(() => {
+    api.get('/users').then(r => setUsers(r.data.users ?? [])).catch(() => {})
+  }, [])
 
-  // New violations arrive while the page is open: refresh the visible page and
-  // the totals every 15 seconds while the tab is visible, and on return to it.
+  const filters = useMemo(() => {
+    const p = { range, tz }
+    if (debounced) p.search = debounced
+    if (status) p.status = status
+    if (action) p.action = action
+    if (llm) p.llm = llm
+    if (user) p.user = user
+    return p
+  }, [range, tz, debounced, status, action, llm, user])
+
+  const loadSummary = useCallback(() => {
+    return api.get('/violations/summary', { params: { range, tz } }).then(r => setSummary(r.data)).catch(() => {})
+  }, [range, tz])
+
+  const loadRows = useCallback((silent = false) => {
+    if (!silent) setLoading(true)
+    return api.get('/violations', { params: { ...filters, limit: pageSize, offset: page * pageSize } })
+      .then(r => { setRows(r.data.violations); setTotal(r.data.total ?? 0); setLoadError(null) })
+      .catch(() => { if (!silent) setLoadError('Could not load violations.') })
+      .finally(() => { if (!silent) setLoading(false) })
+  }, [filters, page, pageSize])
+
+  useEffect(() => { loadSummary() }, [loadSummary])
+  useEffect(() => { loadRows() }, [loadRows])
+
+  // New violations arrive while the page is open: refresh every 15 seconds
+  // while the tab is visible, and on return to it.
   useEffect(() => {
     const refresh = () => {
       if (document.visibilityState !== 'visible') return
-      load(true)
-      api.get('/violations/stats').then(r => setStats(r.data)).catch(() => {})
+      loadRows(true)
+      loadSummary()
     }
-    const timer = setInterval(refresh, 15000)
+    const timer = setInterval(refresh, REFRESH_MS)
     document.addEventListener('visibilitychange', refresh)
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', refresh) }
-  }, [load])
+  }, [loadRows, loadSummary])
 
-  // Status update helpers
-  async function updateStatus(id, newStatus) {
-    await api.patch(`/violations/${id}/status`, { status: newStatus })
-    setRows(rs => rs.map(r => r.id === id ? { ...r, status: newStatus } : r))
-    if (detail?.id === id) setDetail(d => ({ ...d, status: newStatus }))
+  // /violations?id=N (from notifications and search) opens that violation.
+  useEffect(() => {
+    const id = params.get('id')
+    if (!id) return
+    api.get(`/violations/${encodeURIComponent(id)}`)
+      .then(r => setOpen(r.data))
+      .catch(() => notify('That violation no longer exists.', 'error'))
+  }, [params, notify])
+
+  function closeDrawer() {
+    setOpen(null)
+    if (params.get('id')) { params.delete('id'); setParams(params, { replace: true }) }
   }
 
-  async function handleBulkStatus(newStatus) {
-    const ids = [...selected]
-    await api.patch('/violations/bulk-status', { ids, status: newStatus })
-    setRows(rs => rs.map(r => selected.has(r.id) ? { ...r, status: newStatus } : r))
-    setSelected(new Set())
+  function applyUpdate(updated) {
+    setRows(prev => prev.map(r => (r.id === updated.id ? { ...r, ...updated } : r)))
+    setOpen(o => (o && o.id === updated.id ? { ...o, ...updated } : o))
+    loadSummary()
   }
 
-  async function handleBulkDelete() {
-    if (!window.confirm(`Delete ${selected.size} violation${selected.size !== 1 ? 's' : ''}?`)) return
-    const ids = [...selected]
+  async function setStatusFor(ids, next) {
+    try {
+      if (ids.length === 1) {
+        const { data } = await api.patch(`/violations/${ids[0]}`, { status: next })
+        applyUpdate(data)
+      } else {
+        await api.patch('/violations/bulk-status', { ids, status: next })
+        setRows(prev => prev.map(r => (ids.includes(r.id) ? { ...r, status: next } : r)))
+        loadSummary()
+      }
+      const verb = next === 'resolved' ? 'resolved' : next === 'dismissed' ? 'dismissed' : 'reopened'
+      notify(ids.length === 1 ? `Violation ${verb}` : `${ids.length} violations ${verb}`)
+    } catch (e) {
+      notify(e.response?.data?.error || 'Could not update the status.', 'error')
+    }
+  }
+
+  async function remove(ids) {
     await api.delete('/violations', { data: { ids } })
-    setRows(rs => rs.filter(r => !selected.has(r.id)))
-    setTotal(t => t - ids.length)
-    setSelected(new Set())
+    setSelected(prev => { const n = new Set(prev); ids.forEach(id => n.delete(id)); return n })
+    if (open && ids.includes(open.id)) closeDrawer()
+    notify(ids.length === 1 ? 'Violation deleted' : `${ids.length} violations deleted`)
+    await Promise.all([loadRows(true), loadSummary()])
   }
 
-  // Selection helpers
-  function toggleRow(id) {
-    setSelected(prev => {
-      const next = new Set(prev)
-      next.has(id) ? next.delete(id) : next.add(id)
-      return next
-    })
+  async function exportAll() {
+    setExporting(true)
+    try {
+      const all = []
+      for (let offset = 0; offset < EXPORT_CAP; offset += 200) {
+        const { data } = await api.get('/violations', { params: { ...filters, limit: 200, offset } })
+        all.push(...data.violations)
+        if (all.length >= data.total || data.violations.length === 0) break
+      }
+      exportViolationsCsv(all)
+    } catch {
+      notify('Could not export violations.', 'error')
+    } finally {
+      setExporting(false)
+    }
   }
 
-  function toggleAll() {
-    const pageIds = rows.map(r => r.id)
-    const allSelected = pageIds.every(id => selected.has(id))
-    setSelected(prev => {
-      const next = new Set(prev)
-      pageIds.forEach(id => allSelected ? next.delete(id) : next.add(id))
-      return next
-    })
-  }
+  // Selection
+  const pageIds = rows.map(r => r.id)
+  const allChecked = pageIds.length > 0 && pageIds.every(id => selected.has(id))
+  const someChecked = !allChecked && pageIds.some(id => selected.has(id))
+  useEffect(() => { if (masterRef.current) masterRef.current.indeterminate = someChecked }, [someChecked])
+  const toggleRow = (id) => setSelected(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n })
+  const selectedIds = [...selected]
 
-  function toggleSort(col) {
-    if (sortCol === col) setSortDir(d => d === 'asc' ? 'desc' : 'asc')
-    else { setSortCol(col); setSortDir('asc') }
-  }
+  // Drawer stepping follows the rows on screen.
+  const openIndex = open ? rows.findIndex(r => r.id === open.id) : -1
+  const onPrev = openIndex > 0 ? () => setOpen(rows[openIndex - 1]) : null
+  const onNext = openIndex >= 0 && openIndex < rows.length - 1 ? () => setOpen(rows[openIndex + 1]) : null
 
-  const sortedRows = useMemo(() => {
-    if (!sortCol) return rows
-    return [...rows].sort((a, b) => {
-      let va = '', vb = ''
-      if (sortCol === 'keyword') { va = getFriendlyKeyword(a.keyword); vb = getFriendlyKeyword(b.keyword) }
-      else if (sortCol === 'llm') { va = llmFromUrl(a.url) || ''; vb = llmFromUrl(b.url) || '' }
-      else if (sortCol === 'action') { va = a.action || ''; vb = b.action || '' }
-      else if (sortCol === 'status') { va = a.status || ''; vb = b.status || '' }
-      else if (sortCol === 'created_at') { va = a.created_at || ''; vb = b.created_at || '' }
-      return sortDir === 'asc' ? va.localeCompare(vb) : vb.localeCompare(va)
-    })
-  }, [rows, sortCol, sortDir])
+  // Header copy
+  const c = summary?.counts
+  const days = RANGE_DAYS[range]
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`
+  const headline = !c ? 'Loading…'
+    : range === 'today'
+      ? `${plural(c.total, 'violation')} today. ${c.open} open for review.`
+      : `${plural(c.total, 'violation')} in the last ${days} days${c.total > 0 && c.today === c.total ? ', all today' : c.today > 0 ? `, ${c.today} today` : ''}. ${c.open} open for review.`
 
-  const start      = total === 0 ? 0 : page * pageSize + 1
-  const end        = Math.min(page * pageSize + pageSize, total)
-  const totalPages = Math.max(1, Math.ceil(total / pageSize))
-  const allPageSelected = rows.length > 0 && rows.every(r => selected.has(r.id))
+  const byLlm = summary?.by_llm ?? []
+  const llmTotal = byLlm.reduce((a, r) => a + r.count, 0)
+  const llmMax = Math.max(1, ...byLlm.map(r => r.count))
+  const quiet = (summary?.monitored_llms ?? []).filter(n => !byLlm.some(r => r.llm === n))
+  const chartEmpty = summary && summary.series.every(d => d.warn + d.redact + d.block === 0)
 
-  const severityMap = Object.fromEntries((chartStats?.bySeverity || []).map(d => [d.action, d.count]))
-  const critical = severityMap['hard_block'] || 0
-  const warnings = severityMap['warn']       || 0
-  const logged   = (severityMap['silent_log'] || 0) + (severityMap['redact'] || 0)
-  const topLlms  = chartStats?.topLlms || []
+  const userOptions = [['', 'All'], ...users.map(u => [u.email, u.name || u.email])]
+  const first = total === 0 ? 0 : page * pageSize + 1
+  const last = Math.min(total, (page + 1) * pageSize)
+  const anyFilter = debounced || status || action || llm || user
 
   return (
-    <div className="p-6 animate-fade-in">
+    <div className="ds-content">
+      <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: '-0.01em' }}>Violations</h1>
+          <p className="ds-caption" style={{ margin: 0, fontSize: 13 }}>{headline}</p>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <SegmentControl label="Period" options={RANGES.map(([value, label]) => ({ value, label }))} value={range} onChange={setRange} />
+          <Button onClick={exportAll} disabled={exporting}><Download size={16} aria-hidden="true" />{exporting ? 'Exporting…' : 'Export CSV'}</Button>
+        </div>
+      </div>
 
-      {/* Header */}
-      <div className="flex items-start justify-between mb-5">
-        <div>
-          <h1 className="text-lg font-semibold" style={{ color: 'var(--t1)' }}>Violations</h1>
-          <div className="flex items-center gap-2 mt-1 text-sm" style={{ color: 'var(--t3)' }}>
-            <span>{stats.total.toLocaleString()} total</span>
-            <span style={{ color: 'var(--t5)' }}>·</span>
-            <span>{stats.today} today</span>
-            <span style={{ color: 'var(--t5)' }}>·</span>
-            <span style={{ color: STAT_COLORS.critical, fontWeight: 500 }}>{stats.critical} critical</span>
-            <span style={{ color: 'var(--t5)' }}>·</span>
-            <span style={{ color: STAT_COLORS.warnings, fontWeight: 500 }}>{stats.warnings} warnings</span>
+      <section aria-label="Summary" className="ds-card ds-kpis" style={{ overflow: 'hidden' }}>
+        <SummaryCell dot="var(--ds-warn-bar)" label="Open for review" value={c?.open} meaning="Awaiting an admin decision" />
+        <SummaryCell dot="var(--ds-block-bar)" label="Blocked" value={c?.hard_block} meaning="Messages stopped before sending" />
+        <SummaryCell dot="var(--ds-warn-bar)" label="Warned" value={c?.warn} meaning="User was warned before sending" />
+        <SummaryCell dot="var(--ds-redact-bar)" label="Redacted" value={c?.redact} meaning="Sensitive text masked in transit" last />
+      </section>
+
+      <div className="ds-two-col">
+        <section aria-label="Violations over time" className="ds-card" style={{ padding: '18px 22px 16px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+            <h2 className="ds-card-title">Violations over time</h2>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14, fontSize: 12, color: 'var(--ds-text-2)' }}>
+              {[['Warn', 'var(--ds-warn-bar)'], ['Redact', 'var(--ds-redact-bar)'], ['Block', 'var(--ds-block-bar)']].map(([l, col]) => (
+                <span key={l} style={{ display: 'flex', alignItems: 'center', gap: 6 }}><span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: 3, background: col }} />{l}</span>
+              ))}
+            </div>
           </div>
-        </div>
-        <button onClick={() => exportCSV(rows)} className="btn btn-secondary">
-          <Download size={13} /> Export CSV
-        </button>
-      </div>
+          {summary ? <StackedBarChart series={summary.series} height={140} granularity={summary.granularity} /> : <div style={{ height: 164 }} />}
+          {chartEmpty && <p className="ds-caption" style={{ margin: 0, textAlign: 'center' }}>No violations recorded in this period</p>}
+        </section>
 
-      {/* ── Stat strip ── */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 12, marginBottom: 16 }}>
-        {[
-          { label: 'Critical',  value: critical, color: STAT_COLORS.critical, border: STAT_COLORS.critical },
-          { label: 'Warnings',  value: warnings, color: STAT_COLORS.warnings, border: STAT_COLORS.warnings },
-          { label: 'Logged',    value: logged,   color: STAT_COLORS.logged,   border: STAT_COLORS.logged   },
-        ].map(card => (
-          <div key={card.label} style={{
-            background: '#ffffff', border: '1px solid #e5e7eb', borderRadius: 12,
-            borderLeft: `4px solid ${card.border}`, padding: '16px 20px',
-          }}>
-            <p style={{ fontSize: 11, fontWeight: 500, textTransform: 'uppercase', letterSpacing: '0.08em', color: '#6b7280', marginBottom: 6, fontFamily: 'Inter, sans-serif' }}>
-              {card.label}
-            </p>
-            <p style={{ fontSize: 32, fontWeight: 700, color: card.color, lineHeight: 1, fontFamily: 'Inter, sans-serif' }}>
-              {card.value}
-            </p>
+        <section aria-label="Violations by LLM" className="ds-card" style={{ padding: '18px 22px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <h2 className="ds-card-title">By LLM</h2>
+            <span className="ds-caption">{RANGE_LABEL[range]}</span>
           </div>
-        ))}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {byLlm.length === 0
+              ? <p className="ds-caption" style={{ margin: 0 }}>No violations in this period.</p>
+              : byLlm.map(r => (
+                <BarListRow key={r.llm} label={r.llm} color={LLM_COLORS[r.llm] ?? LLM_COLORS.Other} count={r.count}
+                  share={`${Math.round((r.count / llmTotal) * 100)}%`} width={`${Math.round((r.count / llmMax) * 100)}%`} />
+              ))}
+          </div>
+          {quiet.length > 0 && byLlm.length > 0 && (
+            <div className="ds-caption" style={{ borderTop: '1px solid var(--ds-hairline)', paddingTop: 12, marginTop: 'auto' }}>
+              {listNames(quiet)} {quiet.length === 1 ? 'is' : 'are'} monitored. No violations recorded there in this period.
+            </div>
+          )}
+        </section>
       </div>
 
-      {/* ── Trend + By LLM ── */}
-      <div style={{ display: 'flex', gap: 16, marginBottom: 24 }}>
-
-        {/* Violation Trends */}
-        <div className="card" style={{ flex: 2, padding: '16px 20px' }}>
-          <p style={{ fontSize: 13, fontWeight: 600, color: '#111827', marginBottom: 12, fontFamily: 'Inter, sans-serif' }}>Violation Trends</p>
-          <ResponsiveContainer width="100%" height={200}>
-            <BarChart data={trendData} margin={{ top: 4, right: 8, left: -20, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#f3f4f6" vertical={false} />
-              <XAxis dataKey="date" tick={{ fontSize: 10, fill: '#9ca3af', fontFamily: 'Inter, sans-serif' }} axisLine={false} tickLine={false} />
-              <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: '#9ca3af', fontFamily: 'Inter, sans-serif' }} axisLine={false} tickLine={false} />
-              <Tooltip content={<TrendTooltip />} />
-              <Bar dataKey="count" fill="#16a34a" radius={[4, 4, 0, 0]} maxBarSize={32} />
-            </BarChart>
-          </ResponsiveContainer>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div style={{ position: 'relative', display: 'flex', alignItems: 'center', width: 280, maxWidth: '100%' }}>
+            <Search size={16} aria-hidden="true" style={{ position: 'absolute', left: 11, color: 'var(--ds-text-4)' }} />
+            <input type="search" className="ds-search" aria-label="Search snippets, keywords and users" placeholder="Search snippets, keywords, users"
+              value={search} onChange={e => setSearch(e.target.value)} style={{ background: 'var(--ds-surface)', paddingLeft: 34, paddingRight: 12 }} />
+          </div>
+          <FilterMenu label="Status" value={status} options={STATUS_OPTIONS} onChange={setStatus} />
+          <FilterMenu label="Action" value={action} options={ACTION_OPTIONS} onChange={setAction} />
+          <FilterMenu label="LLM" value={llm} options={LLM_OPTIONS} onChange={setLlm} />
+          <FilterMenu label="User" value={user} options={userOptions} onChange={setUser} />
         </div>
-
-        {/* By LLM */}
-        <div className="card" style={{ flex: 1, padding: '16px 20px' }}>
-          <p style={{ fontSize: 13, fontWeight: 600, color: '#111827', marginBottom: 12, fontFamily: 'Inter, sans-serif' }}>By LLM</p>
-          {topLlms.length === 0
-            ? <p style={{ fontSize: 12, color: '#9ca3af' }}>No data yet.</p>
-            : topLlms.map((item, i) => (
-              <div key={item.name} style={{
-                display: 'flex', alignItems: 'center', gap: 8, padding: '8px 0',
-                borderBottom: i < topLlms.length - 1 ? '1px solid #f3f4f6' : 'none',
-              }}>
-                <span style={{ width: 7, height: 7, borderRadius: '50%', background: LLM_COLORS[item.name] || '#6b7280', flexShrink: 0 }} />
-                <LLMIcon name={item.name} />
-                <span style={{ fontSize: 13, color: '#374151', fontFamily: 'Inter, sans-serif', flex: 1 }}>{item.name}</span>
-                <span style={{ fontSize: 12, color: '#9ca3af', fontFamily: 'JetBrains Mono, monospace' }}>{item.count}</span>
-              </div>
-            ))
-          }
-        </div>
+        <span className="ds-caption ds-num" aria-live="polite">{loading ? 'Loading…' : `${total} result${total === 1 ? '' : 's'}`}</span>
       </div>
 
-      {/* Table toolbar — search + date range only */}
-      <div className="flex flex-wrap items-center gap-2 mb-3">
-        <div className="relative flex-1" style={{ minWidth: 220, maxWidth: 360 }}>
-          <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" style={{ color: 'var(--t4)' }} />
-          <input value={search} onChange={e => setSearch(e.target.value)}
-            className="field-input with-icon w-full" placeholder="Search keywords, snippets…" />
-        </div>
-
-        <div className="flex items-center gap-1">
-          {QUICK_DATES.map(q => (
-            <button key={q.label}
-              onClick={() => applyQuickDate(quickDate === String(q.days) ? '' : String(q.days))}
-              className="px-2.5 py-1 rounded text-xs font-medium transition-all"
-              style={{
-                border: '1px solid var(--border-input)',
-                background: quickDate === String(q.days) ? 'rgba(37,99,235,0.15)' : 'var(--bg-input)',
-                color: quickDate === String(q.days) ? 'var(--accent)' : 'var(--t3)',
-                borderColor: quickDate === String(q.days) ? 'rgba(37,99,235,0.4)' : 'var(--border-input)',
-                cursor: 'pointer',
-              }}>
-              {q.label}
-            </button>
-          ))}
-        </div>
-
-        {!quickDate && (
-          <div className="flex items-center gap-1">
-            <DateInput value={from} onChange={e => { mkSet(setFrom)(e.target.value); setQuickDate('') }} placeholder="Start date" />
-            <span className="text-xs" style={{ color: 'var(--t5)' }}>→</span>
-            <DateInput value={to} onChange={e => { mkSet(setTo)(e.target.value); setQuickDate('') }} placeholder="End date" />
+      <section aria-label="Violations list" className="ds-card" style={{ overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+        {selected.size > 0 && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 22px', background: 'var(--ds-accent-soft)', borderBottom: '1px solid #D5E8DB', fontSize: 13, flexWrap: 'wrap' }}>
+            <span style={{ fontWeight: 600, color: 'var(--ds-accent)' }}>{plural(selected.size, 'violation')} selected</span>
+            <span style={{ flex: 1 }} />
+            <Button className="sm" onClick={() => setStatusFor(selectedIds, 'resolved')}>Mark resolved</Button>
+            <Button className="sm" onClick={() => setStatusFor(selectedIds, 'dismissed')}>Dismiss</Button>
+            <Button className="sm" onClick={() => exportViolationsCsv(rows.filter(r => selected.has(r.id)))}>Export selected</Button>
+            <button type="button" className="ds-ibtn" aria-label="Clear selection" onClick={() => setSelected(new Set())}><X size={16} /></button>
           </div>
         )}
+        <div style={{ overflowX: 'auto' }}>
+          <div role="table" aria-label="Violations" style={{ minWidth: 1080 }}>
+            <div role="row" className="ds-label" style={{ display: 'grid', gridTemplateColumns: GRID, gap: 12, alignItems: 'center', padding: '10px 22px', borderBottom: '1px solid var(--ds-hairline)', background: 'var(--ds-subtle)', letterSpacing: '0.06em' }}>
+              <span role="columnheader" style={{ display: 'flex' }}>
+                <input ref={masterRef} type="checkbox" className="ds-check" aria-label="Select all violations on this page" checked={allChecked}
+                  onChange={() => setSelected(allChecked ? new Set() : new Set(pageIds))} />
+              </span>
+              {['Matched', 'User', 'Rule type', 'Action', 'LLM', 'Snippet', 'Status', 'Time'].map(h => <span key={h} role="columnheader">{h}</span>)}
+              <span role="columnheader" className="ds-sr-only">Actions</span>
+            </div>
 
-        {filtersActive && (
-          <button onClick={clearFilters}
-            className="flex items-center gap-1 text-xs"
-            style={{ color: 'var(--t4)', background: 'none', border: 'none', cursor: 'pointer' }}
-            onMouseEnter={e => e.currentTarget.style.color = 'var(--t2)'}
-            onMouseLeave={e => e.currentTarget.style.color = 'var(--t4)'}>
-            <X size={11} /> Clear filters
-          </button>
-        )}
-
-        <span className="text-xs font-mono ml-auto shrink-0" style={{ color: 'var(--t5)' }}>
-          {total.toLocaleString()} result{total !== 1 ? 's' : ''}
-        </span>
-      </div>
-
-      {/* Bulk actions bar */}
-      {selected.size > 0 && (
-        <BulkActionsBar
-          count={selected.size}
-          onMarkStatus={handleBulkStatus}
-          onExport={() => exportCSV(rows.filter(r => selected.has(r.id)))}
-          onDelete={handleBulkDelete}
-          onClear={() => setSelected(new Set())}
-        />
-      )}
-
-      {/* Table */}
-      <div ref={tableRef} className="card overflow-hidden mt-2">
-        <table className="w-full text-sm">
-          <thead>
-            <tr style={{ borderBottom: '1px solid var(--border)' }}>
-              <th className="pl-4 pr-2 py-3" style={{ width: 32 }}>
-                <input type="checkbox" checked={allPageSelected} onChange={toggleAll} style={{ cursor: 'pointer' }} />
-              </th>
-              {/* severity dot */}
-              <th style={{ width: 20 }} />
-              {/* Keyword — sortable */}
-              <th className="px-3 py-3 text-left text-[10px] uppercase tracking-widest font-medium"
-                style={{ color: 'var(--t4)', cursor: 'pointer', userSelect: 'none' }}
-                onClick={() => toggleSort('keyword')}>
-                <span className="inline-flex items-center">
-                  Keyword <SortIcon col="keyword" sortCol={sortCol} sortDir={sortDir} />
-                </span>
-              </th>
-              {/* User */}
-              <th className="px-3 py-3 text-left text-[10px] uppercase tracking-widest font-medium"
-                style={{ color: 'var(--t4)' }}>User</th>
-              {/* LLM — sortable + filterable */}
-              <th className="px-3 py-3 text-left text-[10px] uppercase tracking-widest font-medium"
-                style={{ color: 'var(--t4)', cursor: 'pointer', userSelect: 'none' }}
-                onClick={() => toggleSort('llm')}>
-                <span className="inline-flex items-center">
-                  LLM <SortIcon col="llm" sortCol={sortCol} sortDir={sortDir} />
-                  <ColFilter
-                    value={llmFilt}
-                    onChange={v => mkSet(setLlmFilt)(v)}
-                    options={[{ value: '', label: 'All LLMs' }, ...Object.keys(LLM_DOMAINS).map(l => ({ value: l.toLowerCase(), label: l }))]}
-                  />
-                </span>
-              </th>
-              {/* Event Type — filterable */}
-              <th className="px-3 py-3 text-left text-[10px] uppercase tracking-widest font-medium"
-                style={{ color: 'var(--t4)', userSelect: 'none' }}>
-                <span className="inline-flex items-center">
-                  Event Type
-                  <ColFilter
-                    value={typeFilt}
-                    onChange={v => mkSet(setTypeFilt)(v)}
-                    options={[
-                      { value: '', label: 'All Types' },
-                      { value: 'keyword', label: 'Keyword' },
-                      { value: 'pii',     label: 'PII' },
-                      { value: 'file',    label: 'File' },
-                      { value: 'code',    label: 'Code' },
-                      { value: 'regex',   label: 'Regex' },
-                    ]}
-                  />
-                </span>
-              </th>
-              {/* Action — sortable + filterable */}
-              <th className="px-3 py-3 text-left text-[10px] uppercase tracking-widest font-medium"
-                style={{ color: 'var(--t4)', cursor: 'pointer', userSelect: 'none' }}
-                onClick={() => toggleSort('action')}>
-                <span className="inline-flex items-center">
-                  Action <SortIcon col="action" sortCol={sortCol} sortDir={sortDir} />
-                  <ColFilter
-                    value={actionFilt}
-                    onChange={v => mkSet(setActionFilt)(v)}
-                    options={[
-                      { value: '', label: 'All Actions' },
-                      { value: 'hard_block',  label: 'Hard Block' },
-                      { value: 'warn',        label: 'Warn' },
-                      { value: 'silent_log',  label: 'Silent Log' },
-                      { value: 'redact',      label: 'Redact' },
-                    ]}
-                  />
-                </span>
-              </th>
-              {/* Status — sortable + filterable */}
-              <th className="px-3 py-3 text-left text-[10px] uppercase tracking-widest font-medium"
-                style={{ color: 'var(--t4)', cursor: 'pointer', userSelect: 'none' }}
-                onClick={() => toggleSort('status')}>
-                <span className="inline-flex items-center">
-                  Status <SortIcon col="status" sortCol={sortCol} sortDir={sortDir} />
-                  <ColFilter
-                    value={statusFilt}
-                    onChange={v => mkSet(setStatusFilt)(v)}
-                    options={[
-                      { value: '', label: 'All Status' },
-                      { value: 'open',      label: 'Open' },
-                      { value: 'resolved',  label: 'Resolved' },
-                      { value: 'dismissed', label: 'Dismissed' },
-                    ]}
-                  />
-                </span>
-              </th>
-              {/* Snippet */}
-              <th className="px-3 py-3 text-left text-[10px] uppercase tracking-widest font-medium"
-                style={{ color: 'var(--t4)' }}>Snippet</th>
-              {/* Time — sortable */}
-              <th className="px-3 py-3 text-left text-[10px] uppercase tracking-widest font-medium"
-                style={{ color: 'var(--t4)', cursor: 'pointer', userSelect: 'none' }}
-                onClick={() => toggleSort('created_at')}>
-                <span className="inline-flex items-center">
-                  Time <SortIcon col="created_at" sortCol={sortCol} sortDir={sortDir} />
-                </span>
-              </th>
-              <th style={{ width: 40 }} />
-            </tr>
-          </thead>
-          <tbody>
-            {loading ? (
-              <tr><td colSpan={11} className="px-4 py-10 text-center text-xs font-mono animate-pulse"
-                style={{ color: 'var(--t5)' }}>Loading…</td></tr>
+            {loading && rows.length === 0 ? (
+              <div className="ds-caption" style={{ padding: 32, textAlign: 'center' }}>Loading violations…</div>
+            ) : loadError ? (
+              <div role="alert" style={{ padding: 32, textAlign: 'center', color: 'var(--ds-block-fg)', fontSize: 13 }}>{loadError}</div>
             ) : rows.length === 0 ? (
-              <tr><td colSpan={11} className="px-4 py-10 text-center text-xs"
-                style={{ color: 'var(--t5)' }}>No violations found.</td></tr>
-            ) : sortedRows.map((v, i) => {
-              const llmName   = llmFromUrl(v.url)
-              const isChecked = selected.has(v.id)
+              <div style={{ padding: '40px 24px', textAlign: 'center' }}>
+                <p style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>{anyFilter ? 'No violations match these filters' : 'No violations in this period'}</p>
+                <p className="ds-caption" style={{ margin: '6px 0 0' }}>{anyFilter ? 'Try another status, action, LLM or user.' : 'Matches from connected browsers appear here within seconds.'}</p>
+              </div>
+            ) : rows.map(v => {
+              const isSel = selected.has(v.id)
+              const name = displayUser(v)
+              const llmLabel = llmName(v.url)
+              const st = STATUS[v.status] ?? STATUS.open
+              const term = v.keyword === 'file_upload' ? 'file upload' : v.keyword
               return (
-                <tr key={v.id} onClick={() => setDetail(v)}
-                  className="cursor-pointer"
-                  style={{
-                    borderBottom: '1px solid var(--border)',
-                    backgroundColor: isChecked ? 'rgba(37,99,235,0.06)' : i % 2 !== 0 ? 'rgba(0,0,0,0.02)' : 'transparent',
-                    transition: 'background-color 0.1s',
-                  }}
-                  onMouseEnter={e => { if (!isChecked) e.currentTarget.style.backgroundColor = 'rgba(37,99,235,0.04)' }}
-                  onMouseLeave={e => { e.currentTarget.style.backgroundColor = isChecked ? 'rgba(37,99,235,0.06)' : i % 2 !== 0 ? 'rgba(0,0,0,0.02)' : 'transparent' }}>
-
-                  {/* Checkbox */}
-                  <td className="pl-4 pr-2 py-3" style={{ width: 32 }} onClick={e => { e.stopPropagation(); toggleRow(v.id) }}>
-                    <input type="checkbox" checked={isChecked} onChange={() => toggleRow(v.id)} style={{ cursor: 'pointer' }} />
-                  </td>
-
-                  {/* Severity dot */}
-                  <td className="px-3 py-3" style={{ width: 20 }}>
-                    <SeverityDot action={v.action} />
-                  </td>
-
-                  {/* Keyword */}
-                  <td className="px-3 py-3 font-mono text-xs font-medium" style={{ color: 'var(--t1)' }}>
-                    {getFriendlyKeyword(v.keyword)}
-                  </td>
-
-                  {/* User */}
-                  <td className="px-3 py-3">
-                    {v.user_name ? (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <div style={{
-                          width: 22, height: 22, borderRadius: '50%', flexShrink: 0,
-                          background: '#2563eb', color: '#fff',
-                          display: 'flex', alignItems: 'center', justifyContent: 'center',
-                          fontSize: 8, fontWeight: 700, letterSpacing: '0.02em',
-                        }}>
-                          {v.user_name.trim().split(/\s+/).map(p => p[0]).slice(0, 2).join('').toUpperCase()}
-                        </div>
-                        <span style={{ fontSize: 12, color: 'var(--t2)', whiteSpace: 'nowrap' }}>{v.user_name}</span>
-                      </div>
-                    ) : v.user_email ? (
-                      <span style={{ fontSize: 11, color: 'var(--t3)', fontFamily: 'monospace' }}>{v.user_email}</span>
-                    ) : (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                        <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#9ca3af', flexShrink: 0 }} />
-                        <span style={{ fontSize: 11, color: 'var(--t5)' }}>Anonymous</span>
-                      </div>
-                    )}
-                  </td>
-
-                  {/* LLM */}
-                  <td className="px-3 py-3">
-                    {llmName
-                      ? <span className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--t3)' }}><LLMIcon name={llmName} />{llmName}</span>
-                      : <span className="text-xs" style={{ color: 'var(--t5)' }}>—</span>
-                    }
-                  </td>
-
-                  {/* Event Type */}
-                  <td className="px-3 py-3">
-                    <TypeBadge type={v.rule_type} />
-                  </td>
-
-                  {/* Action */}
-                  <td className="px-3 py-3">
-                    <Badge value={v.action} />
-                  </td>
-
-                  {/* Status */}
-                  <td className="px-3 py-3" onClick={e => e.stopPropagation()}>
-                    <StatusBadge status={v.status || 'open'}
-                      onClick={() => {
-                        const cycle = { open: 'resolved', resolved: 'dismissed', dismissed: 'open' }
-                        updateStatus(v.id, cycle[v.status || 'open'])
-                      }}
-                    />
-                  </td>
-
-                  {/* Snippet */}
-                  <td className="px-3 py-3 text-[11px] max-w-[180px] truncate" style={{ color: 'var(--t3)' }}>
-                    {v.snippet ? (v.snippet.length > 50 ? v.snippet.slice(0, 50) + '…' : v.snippet) : '—'}
-                  </td>
-
-                  {/* Time */}
-                  <td className="px-3 py-3">
-                    <RelativeTime dateStr={v.created_at} />
-                  </td>
-
-                  {/* Row menu */}
-                  <td className="px-3 py-3" style={{ width: 40 }}>
-                    <RowMenu
-                      onView={() => setDetail(v)}
-                      onStatus={s => updateStatus(v.id, s)}
-                      onExport={() => exportCSV([v])}
-                    />
-                  </td>
-                </tr>
+                <div key={v.id} role="row" className="ds-row" style={{ display: 'grid', gridTemplateColumns: GRID, gap: 12, alignItems: 'center', padding: '10px 22px', minHeight: 52, boxSizing: 'border-box', borderBottom: '1px solid var(--ds-hairline)', fontSize: 13, background: isSel ? '#F7FBF8' : undefined }}>
+                  <span role="cell" style={{ display: 'flex' }}>
+                    <input type="checkbox" className="ds-check" aria-label={`Select violation ${violationRef(v.id)}`} checked={isSel} onChange={() => toggleRow(v.id)} />
+                  </span>
+                  <span role="cell" style={{ minWidth: 0, display: 'flex' }}>
+                    <button type="button" className="ds-term" title={term} onClick={() => setOpen(v)} aria-label={`Open violation ${violationRef(v.id)}: ${term}`}>{term}</button>
+                  </span>
+                  <span role="cell" style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }} title={v.user_email}>
+                    <span aria-hidden="true" style={{ width: 24, height: 24, borderRadius: 999, background: 'var(--ds-muted)', color: 'var(--ds-text-2)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, fontWeight: 600, flex: 'none' }}>{initials(name)}</span>
+                    <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontWeight: 500 }}>{name}</span>
+                  </span>
+                  <span role="cell" style={{ color: 'var(--ds-text-2)' }}>{TYPE_LABEL[v.rule_type] || 'Keyword'}</span>
+                  <span role="cell"><ActionChip action={v.action} /></span>
+                  <span role="cell" style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--ds-text-2)' }}>
+                    <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 999, background: LLM_COLORS[llmLabel] }} />{llmLabel}
+                  </span>
+                  <span role="cell" className="ds-mono" style={{ fontSize: 12, color: 'var(--ds-text-2)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>
+                    <Highlighted v={v} text={typedText(v)} />
+                  </span>
+                  <span role="cell" style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--ds-text-2)' }}>
+                    <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 999, background: st.dot }} />{st.label}
+                  </span>
+                  <span role="cell" className="ds-num" title={new Date(v.created_at).toLocaleString('en-GB')} style={{ color: 'var(--ds-text-3)', whiteSpace: 'nowrap' }}>{relativeTime(v.created_at)}</span>
+                  <span role="cell" style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                    <RowMenu v={v} onView={() => setOpen(v)} onStatus={next => setStatusFor([v.id], next)} onDelete={() => setConfirmDelete(v)} />
+                  </span>
+                </div>
               )
             })}
-          </tbody>
-        </table>
-
-        {/* Pagination footer */}
-        {total > 0 && (
-          <div className="flex items-center justify-between px-4 py-3 flex-wrap gap-3"
-            style={{ borderTop: '1px solid var(--border)' }}>
-            <div className="flex items-center gap-3">
-              <span className="text-xs" style={{ color: 'var(--t5)' }}>
-                Showing {start}–{end} of {total.toLocaleString()} records
-              </span>
-              <select value={pageSize} onChange={e => { setPageSize(Number(e.target.value)); setPage(0) }}
-                className="rounded-md px-2 py-1 text-xs outline-none"
-                style={{ background: 'var(--bg-input)', border: '1px solid var(--border-input)', color: 'var(--t3)' }}>
-                {[20, 50, 100].map(n => <option key={n} value={n}>{n} / page</option>)}
-              </select>
-            </div>
-            <Pagination page={page} totalPages={totalPages} onPageChange={handlePageChange} />
           </div>
-        )}
-      </div>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '12px 22px', fontSize: 12, color: 'var(--ds-text-3)', flexWrap: 'wrap' }}>
+          <span className="ds-num">{total === 0 ? 'No results' : `Showing ${first} to ${last} of ${total}`}</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <label htmlFor="v-page-size">Rows per page</label>
+            <select id="v-page-size" className="ds-select" value={pageSize} onChange={e => setPageSize(Number(e.target.value))} style={{ height: 30, fontSize: 12 }}>
+              {PAGE_SIZES.map(n => <option key={n} value={n}>{n}</option>)}
+            </select>
+            <Button className="sm" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</Button>
+            <Button className="sm" disabled={last >= total} onClick={() => setPage(page + 1)}>Next</Button>
+          </div>
+        </div>
+      </section>
 
-      {detail && (
-        <ViolationDetailModal
-          v={detail}
-          onClose={() => setDetail(null)}
-          onStatusChange={s => updateStatus(detail.id, s)}
-        />
+      {open && <ViolationDrawer key="drawer" violation={open} onClose={closeDrawer} onPrev={onPrev} onNext={onNext} onChanged={applyUpdate} />}
+      {confirmDelete && (
+        <Dialog title="Delete violation" width={440} onClose={() => setConfirmDelete(null)}
+          footer={<><span />
+            <div style={{ display: 'flex', gap: 8 }}>
+              <Button onClick={() => setConfirmDelete(null)}>Cancel</Button>
+              <Button className="danger" onClick={() => { const id = confirmDelete.id; setConfirmDelete(null); remove([id]).catch(() => notify('Could not delete the violation.', 'error')) }}>Delete</Button>
+            </div></>}>
+          <p style={{ margin: 0, fontSize: 14, color: 'var(--ds-text-2)' }}>
+            {violationRef(confirmDelete.id)} and its captured text are removed permanently. Use Dismiss instead to keep the record.
+          </p>
+        </Dialog>
       )}
+      {toast && <Toast message={toast.message} type={toast.type} />}
     </div>
   )
 }

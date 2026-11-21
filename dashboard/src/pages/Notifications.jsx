@@ -110,7 +110,7 @@ export default function Notifications() {
               }}
               onMouseEnter={e => e.currentTarget.style.background = '#f9fafb'}
               onMouseLeave={e => e.currentTarget.style.background = isRead ? '#fff' : 'rgba(37,99,235,0.025)'}
-              onClick={() => { markRead(v.id); navigate('/violations') }}>
+              onClick={() => { markRead(v.id); navigate(`/violations?id=${v.id}`) }}>
 
               {/* Severity + unread dot */}
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, paddingTop: 3 }}>

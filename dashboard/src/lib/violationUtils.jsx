@@ -1,14 +1,9 @@
-// Shared helpers and small components used across Violations and ViolationDetailModal.
-// Color maps have moved to src/lib/theme.js — import from there.
+// Shared helpers and small components for violation lists outside the Violations page.
 
 import { ACTION_COLORS, STATUS_COLORS, TYPE_BADGE_COLORS } from './colors'
 
-// Re-export under legacy names so existing imports don't break during migration
-export { ACTION_COLORS as SEVERITY }
-export { STATUS_COLORS as STATUS_CONFIG }
-export { TYPE_BADGE_COLORS as TYPE_BADGE }
-
-export const LLM_DOMAINS = {
+// Used by LLMIcon and TypeBadge below.
+const LLM_DOMAINS = {
   Claude:     'claude.ai',
   ChatGPT:    'chatgpt.com',
   Gemini:     'gemini.google.com',
@@ -17,7 +12,7 @@ export const LLM_DOMAINS = {
   Perplexity: 'perplexity.ai',
 }
 
-export const TYPE_ICON = {
+const TYPE_ICON = {
   keyword: '⌨',
   pii:     '🔒',
   file:    '📎',
@@ -85,27 +80,6 @@ export function formatFull(dateStr) {
     day: '2-digit', month: '2-digit', year: 'numeric',
     hour: '2-digit', minute: '2-digit', second: '2-digit',
   })
-}
-
-export function highlightKeyword(text, keyword) {
-  if (!text || !keyword) return text || '—'
-  const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const parts = text.split(new RegExp(`(${escaped})`, 'gi'))
-  return parts.map((p, idx) =>
-    p.toLowerCase() === keyword.toLowerCase()
-      ? <mark key={idx} style={{ background: '#fecaca', color: '#dc2626', borderRadius: '3px', padding: '0 2px' }}>{p}</mark>
-      : p
-  )
-}
-
-export function highlightRedacted(text) {
-  if (!text) return '—'
-  const parts = text.split(/(█+)/g)
-  return parts.map((p, idx) =>
-    /^█+$/.test(p)
-      ? <mark key={idx} style={{ background: 'rgba(13,148,136,0.15)', color: '#0d9488', borderRadius: '3px', padding: '0 2px', fontWeight: 700 }}>{p}</mark>
-      : p
-  )
 }
 
 // ── Shared components ──────────────────────────────────────────────────────────

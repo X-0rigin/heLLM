@@ -27,11 +27,11 @@ function Protected({ children }) {
 
 function Layout({ children }) {
   return (
-    <div className="flex h-screen overflow-hidden" style={{ background: 'var(--bg)' }}>
+    <div className="ds-shell">
       <Sidebar />
-      <div className="flex-1 flex flex-col overflow-hidden">
+      <div className="ds-main">
         <Header />
-        <main className="flex-1 overflow-y-auto">
+        <main style={{ flex: 1, minWidth: 0 }}>
           {children}
         </main>
       </div>

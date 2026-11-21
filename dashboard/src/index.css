@@ -1,6 +1,7 @@
 @import './styles/tokens.css';
 @import './styles/components.css';
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+@import './styles/console.css';
 
 @tailwind base;
 @tailwind components;
@@ -17,7 +18,7 @@ code, .font-mono { font-family: 'JetBrains Mono', monospace; }
    ═══════════════════════════════════════════════════ */
 :root {
   /* Backgrounds */
-  --bg:           #17a34a14;
+  --bg:           #F4F6F5;
   --bg-card:      #ffffff;
   --bg-sidebar:   #0f1117;
   --bg-input:     rgba(0,0,0,0.035);

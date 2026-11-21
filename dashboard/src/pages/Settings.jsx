@@ -1,495 +1,247 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
-import { Copy, Check, RefreshCw, Clock } from 'lucide-react'
+import { useState, useEffect } from 'react'
+import { Clock } from 'lucide-react'
 import api from '../lib/api'
-import Modal from '../components/Modal'
-import { Toggle, SegmentedPills, Toast, SectionHeading } from '../components/Controls'
+import { useAuth } from '../lib/auth'
+import Button from '../components/ui/Button'
+import Switch from '../components/ui/Switch'
+import Dialog from '../components/ui/Dialog'
+import { Toast } from '../components/Controls'
 import EnrolmentKeys from '../components/EnrolmentKeys'
+import SectionCard from '../components/ui/SectionCard'
+import { formatCreated } from '../components/rules/ruleModel'
 
-// ── Helpers ────────────────────────────────────────────────────────────────────
-
-const INTERVALS = [
-  { label: '30s',    value: 30 },
-  { label: '1 min',  value: 60 },
-  { label: '5 min',  value: 300 },
-  { label: '10 min', value: 600 },
-  { label: '30 min', value: 1800 },
+const SECTIONS = [['general', 'General'], ['notifications', 'Notifications'], ['enrolment', 'Enrolment keys'], ['data', 'Data and reset']]
+const ALERT_ROWS = [
+  ['hard_block', 'Block', 'Blocked messages', 'A rule stopped a message from being sent', 'var(--ds-block-bg)', 'var(--ds-block-fg)'],
+  ['warn', 'Warn', 'Warned messages', 'The user was shown a warning before sending', 'var(--ds-warn-bg)', 'var(--ds-warn-fg)'],
+  ['redact', 'Redact', 'Redacted messages', 'Sensitive text was masked before sending', 'var(--ds-redact-bg)', 'var(--ds-redact-fg)'],
+  ['silent_log', 'Log', 'Logged messages', 'Recorded silently, the user saw nothing', 'var(--ds-muted)', 'var(--ds-text-2)'],
 ]
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
-function fmtLastSaved(date) {
-  if (!date) return null
-  const s = Math.floor((Date.now() - new Date(date).getTime()) / 1000)
-  if (s < 10)   return 'Last saved just now'
-  if (s < 60)   return `Last saved ${s}s ago`
-  if (s < 3600) return `Last saved ${Math.floor(s / 60)} min ago`
-  return `Last saved ${Math.floor(s / 3600)}h ago`
-}
+const formOf = (s) => ({
+  org_name: s.org_name,
+  notification_email: s.notification_email,
+  alerts: Object.fromEntries(ALERT_ROWS.map(([k]) => [k, { ...s.alerts[k] }])),
+})
 
-function genKey() {
-  const arr = new Uint8Array(24)
-  crypto.getRandomValues(arr)
-  return 'hellm_ak_' + Array.from(arr).map(b => b.toString(16).padStart(2, '0')).join('')
-}
-
-// ── Sub-components ─────────────────────────────────────────────────────────────
-
-function Field({ label, hint, children }) {
+function ConfirmByName({ title, body, confirmLabel, orgName, onClose, onConfirm }) {
+  const [typed, setTyped] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  const ok = typed.trim() === orgName.trim()
+  async function go() {
+    setBusy(true); setError(null)
+    try { await onConfirm(typed.trim()); onClose() } catch (e) { setError(e.response?.data?.error || 'Something went wrong.'); setBusy(false) }
+  }
   return (
-    <div>
-      <label className="block text-[11px] uppercase tracking-widest font-medium mb-1.5"
-             style={{ color: 'var(--t4)' }}>
-        {label}
-      </label>
-      {hint && <p className="text-[11px] mb-2" style={{ color: 'var(--t5)' }}>{hint}</p>}
-      {children}
-    </div>
+    <Dialog title={title} width={480} onClose={onClose}
+      footer={<><span /><div style={{ display: 'flex', gap: 8 }}>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button className="danger" onClick={go} disabled={!ok || busy}>{busy ? 'Working…' : confirmLabel}</Button>
+      </div></>}>
+      <p style={{ margin: '0 0 16px', fontSize: 14, color: 'var(--ds-text-2)' }}>{body}</p>
+      <label htmlFor="confirm-org" className="ds-label" style={{ display: 'block', marginBottom: 8 }}>Type <span style={{ textTransform: 'none', letterSpacing: 0, color: 'var(--ds-ink)' }}>{orgName}</span> to confirm</label>
+      <input id="confirm-org" className="ds-input" value={typed} onChange={e => setTyped(e.target.value)} autoComplete="off" />
+      {error && <p className="ds-error" role="alert" style={{ marginTop: 12 }}>{error}</p>}
+    </Dialog>
   )
 }
-
-function ConfirmModal({ title, description, confirmLabel = 'Confirm', danger = false, onConfirm, onCancel }) {
-  return (
-    <Modal title={title} onClose={onCancel}>
-      <p className="text-sm mb-5 leading-relaxed" style={{ color: 'var(--t3)' }}>{description}</p>
-      <div className="flex gap-2 justify-end">
-        <button type="button" onClick={onCancel} className="modal-btn-cancel">Cancel</button>
-        <button type="button" onClick={onConfirm}
-          className="modal-btn-save"
-          style={danger ? { background: '#ef4444', borderColor: '#ef4444' } : {}}>
-          {confirmLabel}
-        </button>
-      </div>
-    </Modal>
-  )
-}
-
-// ── Page ──────────────────────────────────────────────────────────────────────
 
 export default function Settings() {
-  // Form state
-  const [orgName,              setOrgName]              = useState('')
-  const [notifyEmail,          setNotifyEmail]          = useState('')
-  const [syncInterval,         setSyncInterval]         = useState(60)
-  const [notifyHardBlock,      setNotifyHardBlock]      = useState(true)
-  const [notifyHardBlockEmail, setNotifyHardBlockEmail] = useState('')
-  const [notifyWarn,           setNotifyWarn]           = useState(false)
-  const [notifyWarnEmail,      setNotifyWarnEmail]      = useState('')
-  const [notifySilent,         setNotifySilent]         = useState(false)
-  const [notifySilentEmail,    setNotifySilentEmail]    = useState('')
-  const [apiKey,               setApiKey]               = useState('')
+  const { refreshUser } = useAuth()
+  const [saved, setSaved] = useState(null)
+  const [form, setForm] = useState(null)
+  const [loadError, setLoadError] = useState(null)
+  const [errors, setErrors] = useState({})
+  const [saving, setSaving] = useState(false)
+  const [confirm, setConfirm] = useState(null) // 'violations' | 'rules'
+  const [active, setActive] = useState('general')
+  const [toast, setToast] = useState(null)
 
-  // UI state
-  const [loaded,    setLoaded]    = useState(false)
-  const [dirty,     setDirty]     = useState(false)
-  const [saving,    setSaving]    = useState(false)
-  const [lastSaved, setLastSaved] = useState(null)
-  const [copied,    setCopied]    = useState(false)
-  const [toast,     setToast]     = useState(null)
+  const notify = (message, type = 'success') => { setToast({ message, type }); setTimeout(() => setToast(null), 3000) }
 
-  // Modals
-  const [showRegenModal, setShowRegenModal] = useState(false)
-  const [showClearModal, setShowClearModal] = useState(false)
-  const [showResetModal, setShowResetModal] = useState(false)
-
-  // Track original values for dirty detection
-  const origRef = useRef(null)
-
-  // ── Load settings on mount ──────────────────────────────────────────────────
   useEffect(() => {
-    api.get('/settings').then(({ data }) => {
-      const s = data.settings
-      setOrgName(s.org_name             ?? '')
-      setNotifyEmail(s.notification_email  ?? '')
-      setSyncInterval(s.policy_sync_interval ?? 60)
-      setNotifyHardBlock(s.notify_hard_block       ?? true)
-      setNotifyHardBlockEmail(s.notify_hard_block_email ?? '')
-      setNotifyWarn(s.notify_warn           ?? false)
-      setNotifyWarnEmail(s.notify_warn_email    ?? '')
-      setNotifySilent(s.notify_log          ?? false)
-      setNotifySilentEmail(s.notify_log_email     ?? '')
-      setApiKey(s.api_key ?? '')
-      setLastSaved(s.updated_at ?? null)
-      origRef.current = s
-      setLoaded(true)
-    }).catch(() => {
-      showToast('Failed to load settings', 'error')
-      setLoaded(true)
-    })
+    api.get('/settings').then(({ data }) => { setSaved(data.settings); setForm(formOf(data.settings)) })
+      .catch(() => setLoadError('Could not load settings.'))
   }, [])
 
-  // ── Helpers ─────────────────────────────────────────────────────────────────
-  function showToast(message, type = 'success') {
-    setToast({ message, type })
-    setTimeout(() => setToast(null), 3500)
+  // Highlight the last section whose top has scrolled past the header.
+  useEffect(() => {
+    if (!form) return
+    const onScroll = () => {
+      let current = SECTIONS[0][0]
+      for (const [id] of SECTIONS) {
+        const el = document.getElementById(id)
+        if (el && el.getBoundingClientRect().top <= 120) current = id
+      }
+      // At the bottom of the page the last section is the one being read.
+      if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) current = SECTIONS.at(-1)[0]
+      setActive(current)
+    }
+    onScroll()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [!!form]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (loadError) return <div className="ds-content"><p role="alert" style={{ color: 'var(--ds-block-fg)' }}>{loadError}</p></div>
+  if (!form) return <div className="ds-content"><p className="ds-caption">Loading…</p></div>
+
+  const dirty = JSON.stringify(form) !== JSON.stringify(formOf(saved))
+  const anyOn = ALERT_ROWS.some(([k]) => form.alerts[k].enabled)
+  const needsDefault = ALERT_ROWS.some(([k]) => form.alerts[k].enabled && !form.alerts[k].email.trim())
+  const setAlert = (k, patch) => setForm(f => ({ ...f, alerts: { ...f.alerts, [k]: { ...f.alerts[k], ...patch } } }))
+
+  function validate() {
+    const e = {}
+    if (!form.org_name.trim()) e.org_name = 'Enter the organisation name.'
+    const def = form.notification_email.trim()
+    if (def && !EMAIL.test(def)) e.notification_email = 'Enter a valid email address.'
+    else if (!def && needsDefault) e.notification_email = 'Required while an alert below has no recipient of its own.'
+    for (const [k] of ALERT_ROWS) {
+      const a = form.alerts[k].email.trim()
+      if (form.alerts[k].enabled && a && !EMAIL.test(a)) e[k] = 'Enter a valid email address.'
+    }
+    return e
   }
 
-  function mk(setter) {
-    return (val) => { setter(val); setDirty(true) }
-  }
-
-  function handleNotifyEmailChange(val) {
-    const orig = origRef.current
-    if (!orig || notifyHardBlockEmail === notifyEmail) setNotifyHardBlockEmail(val)
-    if (!orig || notifyWarnEmail      === notifyEmail) setNotifyWarnEmail(val)
-    if (!orig || notifySilentEmail    === notifyEmail) setNotifySilentEmail(val)
-    setNotifyEmail(val)
-    setDirty(true)
-  }
-
-  function copyKey(key) {
-    navigator.clipboard.writeText(key)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
-  }
-
-  // ── Save ────────────────────────────────────────────────────────────────────
-  const handleSave = useCallback(async () => {
+  async function save() {
+    const found = validate()
+    setErrors(found)
+    if (Object.keys(found).length) return
     setSaving(true)
     try {
-      const { data } = await api.patch('/settings', {
-        org_name:                orgName,
-        notification_email:      notifyEmail,
-        policy_sync_interval:    syncInterval,
-        notify_hard_block:       notifyHardBlock,
-        notify_hard_block_email: notifyHardBlockEmail,
-        notify_warn:             notifyWarn,
-        notify_warn_email:       notifyWarnEmail,
-        notify_log:              notifySilent,
-        notify_log_email:        notifySilentEmail,
-        api_key:                 apiKey,
+      const { data } = await api.put('/settings', {
+        org_name: form.org_name.trim(),
+        notification_email: form.notification_email.trim(),
+        alerts: Object.fromEntries(ALERT_ROWS.map(([k]) => [k, { enabled: form.alerts[k].enabled, email: form.alerts[k].email.trim() }])),
       })
-      origRef.current = data.settings
-      setLastSaved(data.settings.updated_at)
-      setDirty(false)
-      showToast('Settings saved successfully')
-    } catch {
-      showToast('Failed to save settings', 'error')
+      setSaved(data.settings); setForm(formOf(data.settings))
+      refreshUser()
+      notify('Settings saved')
+    } catch (err) {
+      const d = err.response?.data
+      if (d?.field) setErrors({ [d.field.replace('alerts.', '')]: d.error })
+      notify(d?.error || 'Could not save settings.', 'error')
     } finally {
       setSaving(false)
     }
-  }, [orgName, notifyEmail, syncInterval, notifyHardBlock, notifyHardBlockEmail,
-      notifyWarn, notifyWarnEmail, notifySilent, notifySilentEmail, apiKey])
-
-  // ── Regenerate API key ───────────────────────────────────────────────────────
-  async function handleRegen() {
-    setShowRegenModal(false)
-    const newKey = genKey()
-    try {
-      const { data } = await api.patch('/settings', { api_key: newKey })
-      setApiKey(data.settings.api_key)
-      setLastSaved(data.settings.updated_at)
-      origRef.current = { ...origRef.current, api_key: data.settings.api_key }
-      navigator.clipboard.writeText(data.settings.api_key)
-      showToast('New key generated and copied to clipboard!')
-    } catch {
-      showToast('Failed to regenerate key', 'error')
-    }
   }
 
-  // ── Danger zone ─────────────────────────────────────────────────────────────
-  async function handleClearViolations() {
-    setShowClearModal(false)
-    try {
-      await api.delete('/violations/bulk')
-      showToast('All violations cleared')
-    } catch {
-      showToast('Failed to clear violations', 'error')
-    }
-  }
-
-  async function handleResetRules() {
-    setShowResetModal(false)
-    showToast('Rule reset is not yet implemented', 'error')
-  }
-
-  // ── Render ──────────────────────────────────────────────────────────────────
-  const notifyRows = [
-    {
-      key: 'hardBlock', label: 'Hard Block violations',
-      badge: { bg: 'rgba(239,68,68,0.1)', color: '#ef4444' },
-      checked: notifyHardBlock, onToggle: mk(setNotifyHardBlock),
-      email: notifyHardBlockEmail, onEmail: mk(setNotifyHardBlockEmail),
-    },
-    {
-      key: 'warn', label: 'Warn violations',
-      badge: { bg: 'rgba(245,158,11,0.1)', color: '#f59e0b' },
-      checked: notifyWarn, onToggle: mk(setNotifyWarn),
-      email: notifyWarnEmail, onEmail: mk(setNotifyWarnEmail),
-    },
-    {
-      key: 'silent', label: 'Silent Log violations',
-      badge: { bg: 'rgba(59,130,246,0.1)', color: '#3b82f6' },
-      checked: notifySilent, onToggle: mk(setNotifySilent),
-      email: notifySilentEmail, onEmail: mk(setNotifySilentEmail),
-    },
-  ]
-
-  const lastSavedLabel = fmtLastSaved(lastSaved)
-
-  if (!loaded) {
-    return (
-      <div className="p-6 flex items-center justify-center" style={{ minHeight: 300 }}>
-        <div className="btn-spinner" style={{ width: 20, height: 20, border: '2px solid var(--border)', borderTopColor: 'var(--accent)' }} />
-      </div>
-    )
-  }
+  const by = saved.updated_by ? (saved.updated_by.email || saved.updated_by.name) : null
 
   return (
-    <div className="p-6 pb-0 animate-fade-in flex flex-col">
-
-      {/* Page header */}
-      <div className="flex items-start justify-between mb-6">
-        <div>
-          <h1 className="text-lg font-semibold" style={{ color: 'var(--t1)' }}>Settings</h1>
-          <p className="text-sm mt-0.5" style={{ color: 'var(--t3)' }}>Organisation configuration</p>
+    <div className="ds-content">
+      <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: '-0.01em' }}>Settings</h1>
+          <p className="ds-caption" style={{ margin: 0, fontSize: 13 }}>Workspace configuration. Changes apply to every member once saved.</p>
         </div>
-        {lastSavedLabel && (
-          <div className="flex items-center gap-1.5 text-xs" style={{ color: '#94a3b8' }}>
-            <Clock size={12} />
-            {lastSavedLabel}
-          </div>
-        )}
+        <div className="ds-caption" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Clock size={14} aria-hidden="true" />
+          <span>{saved.updated_at && by ? `Last saved ${formatCreated(saved.updated_at)} by ${by}` : saved.updated_at ? `Last saved ${formatCreated(saved.updated_at)}` : 'Not saved yet'}</span>
+        </div>
       </div>
 
-      {/* Two-column grid */}
-      <div className="grid gap-6 mb-6" style={{ gridTemplateColumns: '3fr 2fr', alignItems: 'start' }}>
+      <div style={{ display: 'flex', gap: 24, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+        <nav aria-label="Settings sections" className="ds-subnav">
+          {SECTIONS.map(([id, label]) => (
+            <a key={id} href={`#${id}`} className={`ds-subnav-item${active === id ? ' on' : ''}`} aria-current={active === id ? 'true' : undefined}
+              onClick={(e) => { e.preventDefault(); document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); setActive(id) }}>{label}</a>
+          ))}
+        </nav>
 
-        {/* ── Left column ── */}
-        <div className="space-y-6">
-
-          {/* Organisation */}
-          <div className="card p-6">
-            <SectionHeading>Organisation</SectionHeading>
-            <div className="space-y-5">
-              <Field label="Organisation Name">
-                <input
-                  value={orgName}
-                  onChange={e => { setOrgName(e.target.value); setDirty(true) }}
-                  className="field-input"
-                />
-              </Field>
-              <Field label="Notification Email" hint="Default email for violation alerts.">
-                <input
-                  type="email" value={notifyEmail}
-                  onChange={e => handleNotifyEmailChange(e.target.value)}
-                  className="field-input"
-                />
-              </Field>
+        <div style={{ flex: '1 1 560px', minWidth: 0, maxWidth: 860, display: 'flex', flexDirection: 'column', gap: 20 }}>
+          <SectionCard id="general" title="General" sub="How this workspace is named and where alerts go by default.">
+            <div style={{ padding: '18px 22px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 16 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <label htmlFor="org-name" className="ds-label">Organisation name</label>
+                <input id="org-name" className="ds-input" value={form.org_name} maxLength={255} onChange={e => setForm(f => ({ ...f, org_name: e.target.value }))} aria-invalid={!!errors.org_name || undefined} />
+                {errors.org_name ? <span className="ds-error" role="alert">{errors.org_name}</span> : <span className="ds-caption">Shown in this console, the extension, invitations and alert emails.</span>}
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <label htmlFor="alert-email" className="ds-label">Default alert email</label>
+                <input id="alert-email" type="email" className="ds-input" value={form.notification_email} placeholder="security@company.com"
+                  onChange={e => setForm(f => ({ ...f, notification_email: e.target.value }))} aria-invalid={!!errors.notification_email || undefined} />
+                {errors.notification_email
+                  ? <span className="ds-error" role="alert">{errors.notification_email}</span>
+                  : <span className="ds-caption" style={{ color: needsDefault && !form.notification_email.trim() ? 'var(--ds-warn-fg)' : undefined }}>
+                      {anyOn ? 'Required while any alert below has no recipient of its own.' : 'Used when an alert has no recipient of its own.'}
+                    </span>}
+              </div>
             </div>
-          </div>
+          </SectionCard>
 
-          {/* Notifications */}
-          <div className="card p-6">
-            <SectionHeading>Notifications</SectionHeading>
-            <p className="text-xs mb-4" style={{ color: 'var(--t4)' }}>
-              Choose which violation types trigger email alerts and where to send them.
-            </p>
-            <div className="space-y-0">
-              {notifyRows.map(({ key, label, badge, checked, onToggle, email, onEmail }, i) => (
-                <div
-                  key={key}
-                  className="py-3.5"
-                  style={i < notifyRows.length - 1 ? { borderBottom: '1px solid var(--border)' } : {}}
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2.5">
-                      <span
-                        className="text-[10px] font-semibold px-1.5 py-0.5 rounded"
-                        style={{ background: badge.bg, color: badge.color }}>
-                        {key === 'hardBlock' ? 'BLOCK' : key === 'warn' ? 'WARN' : 'LOG'}
-                      </span>
-                      <span className="text-sm" style={{ color: 'var(--t2)' }}>{label}</span>
+          <SectionCard id="notifications" title="Notifications" sub="Which actions send an email, and to whom. Emails never include the matched text, and each address gets at most one per action every 10 minutes.">
+            <div style={{ display: 'flex', flexDirection: 'column' }}>
+              {ALERT_ROWS.map(([k, chip, title, hint, bg, fg]) => {
+                const a = form.alerts[k]
+                return (
+                  <div key={k} style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '14px 22px', borderBottom: '1px solid var(--ds-hairline)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                      <span style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.04em', textTransform: 'uppercase', borderRadius: 6, padding: '3px 8px', background: bg, color: fg, minWidth: 52, textAlign: 'center', boxSizing: 'border-box' }}>{chip}</span>
+                      <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, lineHeight: 1.3 }}>
+                        <span style={{ fontSize: 13, fontWeight: 500 }}>{title}</span>
+                        <span className="ds-caption">{hint}</span>
+                      </div>
+                      <Switch checked={a.enabled} onChange={v => setAlert(k, { enabled: v })} label={`Email on ${title.toLowerCase()}`} />
                     </div>
-                    <Toggle checked={checked} onChange={onToggle} />
+                    {a.enabled && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, paddingLeft: 64, flexWrap: 'wrap' }}>
+                        <input type="email" className="ds-input" style={{ maxWidth: 360 }} value={a.email} placeholder="Use the default alert email"
+                          aria-label={`Recipient for ${title.toLowerCase()}`} onChange={e => setAlert(k, { email: e.target.value })} aria-invalid={!!errors[k] || undefined} />
+                        {errors[k] ? <span className="ds-error" role="alert">{errors[k]}</span> : <span style={{ fontSize: 12, color: 'var(--ds-text-4)', whiteSpace: 'nowrap' }}>Leave empty to use the default</span>}
+                      </div>
+                    )}
                   </div>
-                  {checked && (
-                    <input
-                      type="email" value={email}
-                      onChange={e => onEmail(e.target.value)}
-                      placeholder="email@company.com"
-                      className="field-input mt-2.5"
-                    />
-                  )}
+                )
+              })}
+              <p className="ds-caption" style={{ margin: 0, padding: '12px 22px' }}>A rule set to notify Admin, or Admin + manager, also sends an alert for its matches when its action is off here.</p>
+            </div>
+          </SectionCard>
+
+          <EnrolmentKeys showToast={notify} />
+
+          <SectionCard id="data" danger title="Data and reset" sub="These actions cannot be undone. Each one asks you to type the organisation name to confirm.">
+            <div style={{ display: 'flex', flexDirection: 'column' }}>
+              {[
+                ['violations', 'Clear all violations', 'Deletes every violation record. Charts and counts reset to zero. Rules are not affected.', 'Clear violations'],
+                ['rules', 'Reset rules to defaults', 'Removes all rules and restores the starter set. Enforcement changes in every browser within a minute.', 'Reset rules'],
+              ].map(([k, title, hint, btn], i) => (
+                <div key={k} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, padding: '14px 22px', borderTop: i ? '1px solid var(--ds-hairline)' : 0, flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2, lineHeight: 1.3, minWidth: 0, flex: '1 1 300px' }}>
+                    <span style={{ fontSize: 13, fontWeight: 500 }}>{title}</span>
+                    <span className="ds-caption">{hint}</span>
+                  </div>
+                  <Button className="danger" onClick={() => setConfirm(k)}>{btn}</Button>
                 </div>
               ))}
             </div>
-          </div>
+          </SectionCard>
 
-          {/* Enrolment */}
-          <EnrolmentKeys showToast={showToast} />
-        </div>
-
-        {/* ── Right column ── */}
-        <div className="space-y-6">
-
-          {/* Extension API Key */}
-          <div className="card p-6">
-            <SectionHeading>Extension API Key</SectionHeading>
-            <p className="text-xs mb-4" style={{ color: 'var(--t3)' }}>
-              Paste this token into the heLLM extension to enable authenticated policy sync.
-            </p>
-            <div
-              className="rounded-lg px-3 py-2.5 font-mono text-xs truncate mb-3"
-              style={{ background: 'var(--bg-code)', border: '1px solid var(--border)', color: 'var(--accent)' }}
-            >
-              {apiKey || '—'}
-            </div>
-            <div className="flex gap-2">
-              <button
-                type="button" onClick={() => copyKey(apiKey)}
-                disabled={!apiKey}
-                className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium transition-all disabled:opacity-40"
-                style={{ border: '1px solid var(--border-input)', color: 'var(--t3)' }}
-                onMouseEnter={e => { e.currentTarget.style.color = 'var(--accent)'; e.currentTarget.style.borderColor = 'var(--accent-border)' }}
-                onMouseLeave={e => { e.currentTarget.style.color = 'var(--t3)';     e.currentTarget.style.borderColor = 'var(--border-input)' }}
-              >
-                {copied ? <Check size={13} style={{ color: '#10b981' }} /> : <Copy size={13} />}
-                {copied ? 'Copied!' : 'Copy Key'}
-              </button>
-              <button
-                type="button" onClick={() => setShowRegenModal(true)}
-                className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium transition-all"
-                style={{ border: '1px solid var(--border-input)', color: 'var(--t3)' }}
-                onMouseEnter={e => { e.currentTarget.style.color = '#ef4444'; e.currentTarget.style.borderColor = 'rgba(239,68,68,0.4)' }}
-                onMouseLeave={e => { e.currentTarget.style.color = 'var(--t3)'; e.currentTarget.style.borderColor = 'var(--border-input)' }}
-              >
-                <RefreshCw size={13} /> Regenerate
-              </button>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '12px 16px', background: 'var(--ds-surface)', border: '1px solid var(--ds-border)', borderRadius: 12, flexWrap: 'wrap' }}>
+            <span role="status" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: dirty ? 'var(--ds-warn-fg)' : 'var(--ds-text-3)' }}>
+              <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 999, background: dirty ? 'var(--ds-warn-bar)' : 'var(--ds-ok)' }} />
+              {dirty ? 'Unsaved changes' : 'All changes saved'}
+            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              {dirty && <Button onClick={() => { setForm(formOf(saved)); setErrors({}) }} disabled={saving}>Discard</Button>}
+              <Button variant="primary" onClick={save} disabled={!dirty || saving}>{saving ? 'Saving…' : 'Save changes'}</Button>
             </div>
           </div>
-
-          {/* Policy Sync Interval */}
-          <div className="card p-6">
-            <SectionHeading>Policy Sync Interval</SectionHeading>
-            <p className="text-xs mb-4" style={{ color: 'var(--t4)' }}>
-              How often the extension re-fetches the rule set from the server.
-            </p>
-            <SegmentedPills
-              options={INTERVALS}
-              value={syncInterval}
-              onChange={v => { setSyncInterval(v); setDirty(true) }}
-            />
-            <p className="text-[11px] mt-3" style={{ color: 'var(--t5)' }}>
-              Current: every {INTERVALS.find(o => o.value === syncInterval)?.label ?? `${syncInterval}s`}
-            </p>
-          </div>
-
         </div>
       </div>
 
-      {/* Danger Zone — full width */}
-      <div
-        className="mb-6 rounded-xl p-6"
-        style={{
-          border: '1px solid rgba(239,68,68,0.25)',
-          borderLeftWidth: 4,
-          borderLeftColor: '#ef4444',
-          background: 'rgba(239,68,68,0.04)',
-        }}
-      >
-        <h3 className="text-[11px] uppercase tracking-widest font-semibold mb-1" style={{ color: '#ef4444' }}>
-          Danger Zone
-        </h3>
-        <p className="text-[11px] mb-5" style={{ color: 'var(--t5)' }}>
-          These actions are irreversible. Please proceed with caution.
-        </p>
-        <div className="grid grid-cols-2 gap-4">
-          {[
-            {
-              title:   'Clear All Violations',
-              desc:    'Permanently deletes all violation records. Charts and stats will reset to zero.',
-              label:   'Clear All',
-              onClick: () => setShowClearModal(true),
-            },
-            {
-              title:   'Reset All Rules to Default',
-              desc:    'Removes all custom rules and restores factory defaults. Active policies stop enforcing immediately.',
-              label:   'Reset Rules',
-              onClick: () => setShowResetModal(true),
-            },
-          ].map(item => (
-            <div
-              key={item.title}
-              className="rounded-lg p-4 flex flex-col gap-3"
-              style={{ background: 'var(--bg-card)', border: '1px solid rgba(239,68,68,0.15)' }}
-            >
-              <div>
-                <p className="text-sm font-semibold mb-1" style={{ color: 'var(--t1)' }}>{item.title}</p>
-                <p className="text-[11px] leading-relaxed" style={{ color: 'var(--t5)' }}>{item.desc}</p>
-              </div>
-              <button
-                type="button" onClick={item.onClick}
-                className="self-start px-4 py-1.5 rounded-lg text-sm font-medium transition-all"
-                style={{ border: '1px solid #ef4444', color: '#ef4444', background: 'transparent' }}
-                onMouseEnter={e => { e.currentTarget.style.background = '#ef4444'; e.currentTarget.style.color = '#fff' }}
-                onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = '#ef4444' }}
-              >
-                {item.label}
-              </button>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Sticky footer */}
-      <div
-        className="sticky bottom-0 -mx-6 px-6 py-3 z-20 transition-all"
-        style={{
-          borderTop: `1px solid ${dirty ? 'rgba(59,130,246,0.3)' : 'var(--border)'}`,
-          background: dirty ? 'color-mix(in srgb, var(--bg) 97%, #3b82f6 3%)' : 'var(--bg)',
-        }}
-      >
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 text-xs" style={{ color: '#f59e0b', opacity: dirty ? 1 : 0, transition: 'opacity 0.2s' }}>
-            <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#f59e0b', display: 'inline-block' }} />
-            Unsaved changes
-          </div>
-          <button
-            type="button" onClick={handleSave}
-            disabled={saving}
-            className="px-5 py-2 rounded-lg text-sm font-semibold transition-all flex items-center gap-2 disabled:opacity-70"
-            style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}
-            onMouseEnter={e => { if (!saving) e.currentTarget.style.background = 'var(--accent-hover)' }}
-            onMouseLeave={e => e.currentTarget.style.background = 'var(--accent)'}
-          >
-            {saving && (
-              <svg className="animate-spin" width={13} height={13} viewBox="0 0 24 24" fill="none">
-                <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="3"
-                  strokeLinecap="round" strokeDasharray="42" strokeDashoffset="14" />
-              </svg>
-            )}
-            {saving ? 'Saving…' : 'Save Changes'}
-          </button>
-        </div>
-      </div>
-
-      {/* Modals */}
-      {showRegenModal && (
-        <ConfirmModal
-          title="Regenerate API Key"
-          description="This will invalidate the current key. The Chrome extension will stop working until it is updated with the new key. Continue?"
-          confirmLabel="Yes, Regenerate" danger
-          onConfirm={handleRegen}
-          onCancel={() => setShowRegenModal(false)}
-        />
+      {confirm === 'violations' && (
+        <ConfirmByName title="Clear all violations" confirmLabel="Clear violations" orgName={saved.org_name} onClose={() => setConfirm(null)}
+          body="Every violation record in this workspace is deleted, with its captured text. This cannot be undone."
+          onConfirm={async (typed) => { const { data } = await api.delete('/violations/bulk', { data: { confirm: typed } }); notify(`${data.deleted} violation${data.deleted === 1 ? '' : 's'} deleted`) }} />
       )}
-      {showClearModal && (
-        <ConfirmModal
-          title="Clear All Violations"
-          description="This will permanently delete all violation records. Charts and stats will reset to zero. This action cannot be undone."
-          confirmLabel="Clear All Violations" danger
-          onConfirm={handleClearViolations}
-          onCancel={() => setShowClearModal(false)}
-        />
+      {confirm === 'rules' && (
+        <ConfirmByName title="Reset rules to defaults" confirmLabel="Reset rules" orgName={saved.org_name} onClose={() => setConfirm(null)}
+          body="Every rule is deleted and the starter set is restored. Past violations keep their history."
+          onConfirm={async (typed) => { const { data } = await api.post('/rules/reset', { confirm: typed }); notify(`Rules reset: ${data.removed} removed, ${data.restored} restored`) }} />
       )}
-      {showResetModal && (
-        <ConfirmModal
-          title="Reset All Rules to Default"
-          description="This will remove all custom rules and restore factory defaults. Active policies will stop enforcing immediately. This action cannot be undone."
-          confirmLabel="Reset Rules" danger
-          onConfirm={handleResetRules}
-          onCancel={() => setShowResetModal(false)}
-        />
-      )}
-
       {toast && <Toast message={toast.message} type={toast.type} />}
     </div>
   )

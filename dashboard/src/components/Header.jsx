@@ -1,17 +1,26 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { Search, ChevronRight, X, Users, Shield, AlertTriangle } from 'lucide-react'
+import { ChevronRight, Users, Shield, AlertTriangle } from 'lucide-react'
 import api from '../lib/api'
 import { llmFromUrl, getFriendlyKeyword, SeverityDot, LLMIcon } from '../lib/violationUtils'
 import NotificationsPanel  from './NotificationsPanel'
-import UserProfileDropdown  from './UserProfileDropdown'
+import SearchField from './ui/SearchField'
 
 // ── Page titles ────────────────────────────────────────────────────────────────
+
+// Breadcrumb parent, matching the sidebar groups.
+const SECTIONS = {
+  '/violations': 'Activity',
+  '/settings': 'Workspace',
+  '/rules': 'Protection', '/llms': 'Protection', '/carry-access': 'Protection',
+  '/users': 'Directory', '/groups': 'Directory',
+}
 
 const PAGE_TITLES = {
   '/dashboard':     'Overview',
   '/rules':         'Rules',
-  '/llms':          'LLM Control',
+  '/llms':          'LLM control',
+  '/carry-access':  'Carry access',
   '/users':         'Users',
   '/groups':        'Groups',
   '/violations':    'Violations',
@@ -132,7 +141,7 @@ function SearchDropdown({ results, query, cursor, onNavigate }) {
             const llm = llmFromUrl(v.url || '')
             return (
               <DropItem key={v.id} active={cursor === itemIdx}
-                onClick={() => onNavigate('/violations')}>
+                onClick={() => onNavigate(`/violations?id=${v.id}`)}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <SeverityDot action={v.action} size={7} />
                   <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--t1)', fontFamily: 'monospace', flexShrink: 0 }}>
@@ -217,6 +226,7 @@ export default function Header() {
   const title    = isDetail
     ? (subPages[pathKey] ?? PAGE_TITLES[pathKey] ?? 'heLLM')
     : (PAGE_TITLES[location.pathname] ?? 'heLLM')
+  const section = SECTIONS[pathKey] ?? 'Dashboard'
 
   // ── Search state ────────────────────────────────────────────────────────────
   const [query,   setQuery]   = useState('')
@@ -265,7 +275,7 @@ export default function Header() {
       } else {
         const flat = [
           ...(results.users?.slice(0, 3).map(u => `/users/${u.id}`)    ?? []),
-          ...(results.violations?.slice(0, 3).map(() => '/violations') ?? []),
+          ...(results.violations?.slice(0, 3).map(v => `/violations?id=${v.id}`) ?? []),
           ...(results.rules?.slice(0, 3).map(() => '/rules')           ?? []),
         ]
         if (flat[cursor]) goTo(flat[cursor])
@@ -274,6 +284,18 @@ export default function Header() {
       setOpen(false); setCursor(-1)
     }
   }
+
+  useEffect(() => {
+    function onSlash(e) {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return
+      const t = e.target
+      if (t?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t?.tagName)) return
+      e.preventDefault()
+      inputRef.current?.focus()
+    }
+    document.addEventListener('keydown', onSlash)
+    return () => document.removeEventListener('keydown', onSlash)
+  }, [])
 
   const goTo = useCallback((path) => {
     setOpen(false); setQuery(''); setCursor(-1); setResults(null)
@@ -293,72 +315,42 @@ export default function Header() {
   }
 
   return (
-    <header style={{
-      height: 64, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 16,
-      padding: '0 24px', background: '#ffffff', borderBottom: '1px solid #e5e7eb',
-    }}>
+    <header style={{ height: 56, boxSizing: 'border-box', background: 'var(--ds-surface)', borderBottom: '1px solid var(--ds-border)', display: 'flex', alignItems: 'center', gap: 16, padding: '0 28px', flexWrap: 'wrap' }}>
+      <nav aria-label="Breadcrumb" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--ds-text-3)', whiteSpace: 'nowrap' }}>
+        <span>{section}</span>
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 6l6 6-6 6" /></svg>
+        <span aria-current="page" style={{ color: 'var(--ds-ink)', fontWeight: 500 }}>{title}</span>
+      </nav>
 
-      {/* Breadcrumb */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap', flexShrink: 0 }}>
-        <span style={{ fontSize: 13, color: '#9ca3af', fontFamily: 'Inter, sans-serif' }}>Dashboard</span>
-        <ChevronRight size={13} color="#d1d5db" strokeWidth={2} />
-        <span style={{ fontSize: 13, fontWeight: 600, color: '#111827', fontFamily: 'Inter, sans-serif' }}>{title}</span>
-      </div>
+      <div style={{ flex: 1 }} />
 
-      {/* Search bar */}
-      <div ref={wrapRef} style={{ flex: 1, display: 'flex', justifyContent: 'center', position: 'relative' }}>
-        <form onSubmit={handleSubmit} style={{ width: '100%', maxWidth: 480, position: 'relative' }}>
-          <div style={{
-            display: 'flex', alignItems: 'center', gap: 8,
-            width: '100%',
-            background: open ? '#fff' : '#f9fafb',
-            border: open ? '1px solid #93c5fd' : '1px solid #e5e7eb',
-            borderRadius: open ? '12px 12px 0 0' : 999,
-            padding: '7px 16px',
-            boxShadow: open ? '0 0 0 3px rgba(37,99,235,0.08)' : 'none',
-            transition: 'border-color 0.15s, border-radius 0.15s, box-shadow 0.15s',
-          }}>
-            <Search size={14} color={open ? '#2563eb' : '#9ca3af'} strokeWidth={2} style={{ flexShrink: 0, transition: 'color 0.15s' }} />
-            <input
-              ref={inputRef}
-              type="text"
-              value={query}
-              onChange={handleInputChange}
-              onKeyDown={handleKeyDown}
-              onFocus={() => { if (results) setOpen(true) }}
-              placeholder="Search violations, users, rules…"
-              style={{
-                flex: 1, border: 'none', background: 'transparent', outline: 'none',
-                fontSize: 13, color: '#374151', fontFamily: 'Inter, sans-serif',
-              }}
-            />
-            {query && (
-              <button type="button" onClick={() => { setQuery(''); setOpen(false); setResults(null); inputRef.current?.focus() }}
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#9ca3af', padding: 2, display: 'flex', flexShrink: 0 }}>
-                <X size={13} />
-              </button>
-            )}
-          </div>
-
-          {open && (
-            <div style={{
-              position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 200,
-              background: '#fff', border: '1px solid #93c5fd', borderTop: 'none',
-              borderRadius: '0 0 12px 12px',
-              boxShadow: '0 8px 32px rgba(0,0,0,0.12)',
-              maxHeight: 440, overflowY: 'auto', padding: '4px 6px 6px',
-            }}>
-              <SearchDropdown results={results} query={query} cursor={cursor} onNavigate={goTo} />
-            </div>
-          )}
+      <div ref={wrapRef} style={{ position: 'relative', width: 320, maxWidth: '100%' }}>
+        <form role="search" onSubmit={handleSubmit}>
+          <SearchField
+            id="console-search"
+            label="Search violations, users and rules"
+            ref={inputRef}
+            value={query}
+            onChange={handleInputChange}
+            onKeyDown={handleKeyDown}
+            onFocus={() => { if (results) setOpen(true) }}
+            placeholder="Search violations, users, rules"
+            autoComplete="off"
+            showKbd={!query}
+          />
         </form>
+        {open && (
+          <div style={{
+            position: 'absolute', top: 'calc(100% + 6px)', left: 0, right: 0, zIndex: 200,
+            background: 'var(--ds-surface)', border: '1px solid var(--ds-border)', borderRadius: 12,
+            boxShadow: '0 8px 24px rgba(21,32,26,0.10)', maxHeight: 440, overflowY: 'auto', padding: '4px 6px 6px',
+          }}>
+            <SearchDropdown results={results} query={query} cursor={cursor} onNavigate={goTo} />
+          </div>
+        )}
       </div>
 
-      {/* Right actions */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-        <NotificationsPanel />
-        <UserProfileDropdown />
-      </div>
+      <NotificationsPanel />
     </header>
   )
 }

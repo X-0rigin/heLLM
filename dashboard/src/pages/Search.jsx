@@ -347,7 +347,7 @@ export default function SearchPage() {
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {results.violations.map(v => (
                   <ViolationCard key={v.id} v={v} query={query}
-                    onClick={() => navigate('/violations')} />
+                    onClick={() => navigate(`/violations?id=${v.id}`)} />
                 ))}
               </div>
             </section>

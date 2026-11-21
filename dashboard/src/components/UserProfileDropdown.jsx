@@ -296,7 +296,9 @@ function MenuItem({ icon: Icon, label, onClick, danger }) {
 
 // ── UserProfileDropdown ────────────────────────────────────────────────────────
 
-export default function UserProfileDropdown() {
+// variant 'sidebar': the signed-in admin block at the foot of the sidebar; the
+// menu opens upward. Default: the avatar button.
+export default function UserProfileDropdown({ variant = 'avatar' }) {
   const { user, logout } = useAuth()
   const navigate  = useNavigate()
   const dropRef   = useRef(null)
@@ -347,7 +349,17 @@ export default function UserProfileDropdown() {
       `}</style>
 
       <div ref={dropRef} style={{ position: 'relative' }}>
-        {/* ── Avatar trigger ── */}
+        {variant === 'sidebar' ? (
+          <button type="button" onClick={() => setOpen(o => !o)} aria-haspopup="menu" aria-expanded={open}
+            aria-label={`Account menu for ${user.name || user.email}`}
+            style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 10, padding: '6px', border: 0, borderRadius: 8, background: open ? 'var(--ds-muted)' : 'transparent', cursor: 'pointer', textAlign: 'left', font: 'inherit', color: 'inherit' }}>
+            <span aria-hidden="true" style={{ width: 30, height: 30, borderRadius: 999, background: 'var(--ds-accent-soft)', color: 'var(--ds-accent)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 600, flex: 'none' }}>{ini}</span>
+            <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0, lineHeight: 1.25 }}>
+              <span style={{ fontSize: 13, fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{user.name || 'Workspace admin'}</span>
+              <span style={{ fontSize: 11, color: 'var(--ds-text-3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{user.email}</span>
+            </span>
+          </button>
+        ) : (
         <button
           onClick={() => setOpen(o => !o)}
           title={user.name || user.email}
@@ -365,11 +377,12 @@ export default function UserProfileDropdown() {
         >
           {ini}
         </button>
+        )}
 
         {/* ── Dropdown ── */}
         {open && (
           <div style={{
-            position: 'absolute', top: 'calc(100% + 10px)', right: 0,
+            position: 'absolute', ...(variant === 'sidebar' ? { bottom: 'calc(100% + 8px)', left: 0 } : { top: 'calc(100% + 10px)', right: 0 }),
             width: 240, background: '#ffffff',
             border: '1px solid #e5e7eb', borderRadius: 12,
             boxShadow: '0 8px 24px rgba(0,0,0,0.12)',

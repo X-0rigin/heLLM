@@ -1,103 +1,25 @@
-import { useState, useEffect, useRef } from 'react'
-import { Plus, Trash2 } from 'lucide-react'
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
+import { Plus, Search, Pencil, MoreHorizontal, Info } from 'lucide-react'
 import api from '../lib/api'
-import Modal from '../components/Modal'
+import Button from '../components/ui/Button'
+import Dialog from '../components/ui/Dialog'
+import { Toast } from '../components/Controls'
+import PlatformDialog from '../components/llms/PlatformDialog'
+import { ACCESS, LetterTile, isCovered } from '../components/llms/platformModel'
+import { relativeTime } from '../lib/time'
 
-const LOGO_COLORS = {
-  claude:     '#d97706',
-  chatgpt:    '#10b981',
-  gemini:     '#4285f4',
-  copilot:    '#0078d4',
-  deepseek:   '#6366f1',
-  perplexity: '#00e5ff',
-}
+const GRID = 'minmax(0,1.6fr) 280px 120px 140px 72px'
 
-const LOGO_LABELS = {
-  claude: 'CL', chatgpt: 'AI', gemini: 'GM',
-  copilot: 'CP', deepseek: 'DS', perplexity: 'PX',
-}
-
-const PRESET_COLORS = [
-  '#00e5ff', '#00ff88', '#6366f1', '#f59e0b',
-  '#ef4444', '#10b981', '#f97316', '#8b5cf6',
-  '#ec4899', '#0ea5e9', '#84cc16', '#64748b',
-]
-
-// Returns true if the favicon URL resolves to a real (non-blank) image.
-// Google's favicon API returns a 1×1 placeholder for unknown domains.
-function isValidFavicon(url) {
-  return new Promise(resolve => {
-    const img = new Image()
-    img.onload  = () => resolve(img.naturalWidth > 1)
-    img.onerror = () => resolve(false)
-    img.src = url
-  })
-}
-
-function faviconUrl(domain) {
-  return `https://www.google.com/s2/favicons?domain=${domain}&sz=64`
-}
-
-// ── Generic pill toggle ───────────────────────────────────────────────────────
-
-const SEGMENTS = [
-  { value: 'allowed', label: 'Allowed', color: '#84cc16', bg: 'rgba(132,204,22,0.18)', border: 'rgba(132,204,22,0.35)' },
-  { value: 'warn',    label: 'Warn',    color: '#f59e0b', bg: 'rgba(245,158,11,0.18)', border: 'rgba(245,158,11,0.35)' },
-  { value: 'blocked', label: 'Blocked', color: '#ef4444', bg: 'rgba(239,68,68,0.18)',  border: 'rgba(239,68,68,0.35)'  },
-]
-
-const BLOCK_SEGMENTS = [
-  { value: 'hard_block', label: 'Hard Block', color: '#ef4444', bg: 'rgba(239,68,68,0.18)',  border: 'rgba(239,68,68,0.35)'  },
-  { value: 'redirect',   label: 'Redirect',   color: '#3b82f6', bg: 'rgba(59,130,246,0.18)', border: 'rgba(59,130,246,0.35)' },
-]
-
-function PillToggle({ segments, value, saving, onChange }) {
-  const idx    = segments.findIndex(s => s.value === value)
-  const active = segments[Math.max(0, idx)]
-  const n      = segments.length
-
+function AccessSegment({ platform, disabled, onChange }) {
   return (
-    <div
-      className="relative flex rounded-full"
-      style={{
-        background: 'var(--bg-input)',
-        border:     '1px solid var(--border-input)',
-        padding:    '3px',
-        overflow:   'hidden',
-      }}
-    >
-      <div
-        aria-hidden="true"
-        style={{
-          position:      'absolute',
-          top:           '3px',
-          bottom:        '3px',
-          left:          '3px',
-          width:         `calc((100% - 6px) / ${n})`,
-          borderRadius:  '9999px',
-          background:    active.bg,
-          border:        `1px solid ${active.border}`,
-          transform:     `translateX(calc(100% * ${Math.max(0, idx)}))`,
-          transition:    'transform 0.2s ease, background 0.2s ease, border-color 0.2s ease',
-          pointerEvents: 'none',
-        }}
-      />
-      {segments.map(seg => {
-        const isActive = value === seg.value
+    <div className="ds-seg-group" role="radiogroup" aria-label={`Access for everyone on ${platform.name}`}>
+      {ACCESS.map(a => {
+        const on = platform.status === a.value
         return (
-          <button
-            key={seg.value}
-            type="button"
-            disabled={saving}
-            onClick={() => !isActive && onChange(seg.value)}
-            className="relative flex-1 py-1.5 text-[11px] rounded-full z-10 disabled:cursor-not-allowed"
-            style={{
-              color:      isActive ? seg.color : 'var(--t4)',
-              fontWeight: isActive ? 600 : 400,
-              transition: 'color 0.2s ease',
-            }}
-          >
-            {seg.label}
+          <button key={a.value} type="button" role="radio" aria-checked={on} disabled={disabled}
+            className={`ds-seg${on ? ' on' : ''}`} onClick={() => !on && onChange(a.value)}
+            style={{ flex: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+            <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: 999, background: a.dot }} />{a.label}
           </button>
         )
       })}
@@ -105,386 +27,209 @@ function PillToggle({ segments, value, saving, onChange }) {
   )
 }
 
-// ── LLM Avatar ────────────────────────────────────────────────────────────────
-
-function LLMAvatar({ llm, color, initials, size = 'md' }) {
-  const [faviconFailed, setFaviconFailed] = useState(false)
-  const containerSize = size === 'sm' ? '40px' : '48px'
-  const imgSize       = size === 'sm' ? '24px' : '32px'
-  const fontSize      = size === 'sm' ? '12px' : '13px'
-
-  return (
-    <div
-      style={{
-        width:          containerSize,
-        height:         containerSize,
-        borderRadius:   '12px',
-        flexShrink:     0,
-        display:        'flex',
-        alignItems:     'center',
-        justifyContent: 'center',
-        background:     'rgba(255,255,255,0.92)',
-        border:         '1px solid var(--border)',
-        color,
-        fontFamily:     'monospace',
-        fontWeight:     700,
-        fontSize,
-      }}
-    >
-      {llm.favicon_url && !faviconFailed ? (
-        <img
-          src={llm.favicon_url}
-          alt={llm.name}
-          style={{ width: imgSize, height: imgSize, objectFit: 'contain', borderRadius: '3px' }}
-          onError={() => setFaviconFailed(true)}
-        />
-      ) : (
-        initials
-      )}
-    </div>
-  )
-}
-
-// ── Add LLM Modal ─────────────────────────────────────────────────────────────
-
-function AddLLMModal({ onClose, onSaved }) {
-  const [name,       setName]       = useState('')
-  const [domain,     setDomain]     = useState('')
-  const [status,     setStatus]     = useState('allowed')
-  const [color,      setColor]      = useState(PRESET_COLORS[0])
-  const [faviconSrc, setFaviconSrc] = useState('')
-  const [saving,     setSaving]     = useState(false)
-  const [error,      setError]      = useState('')
-  const debounceRef = useRef(null)
-
-  // 500ms debounce — fetch favicon as user types the domain
+function RowMenu({ platform, onEdit, onDelete }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef(null)
   useEffect(() => {
-    clearTimeout(debounceRef.current)
-    const clean = domain.trim().replace(/^https?:\/\//, '')
-    if (!clean) { setFaviconSrc(''); return }
-    debounceRef.current = setTimeout(async () => {
-      const url   = faviconUrl(clean)
-      const valid = await isValidFavicon(url)
-      setFaviconSrc(valid ? url : '')
-    }, 500)
-    return () => clearTimeout(debounceRef.current)
-  }, [domain])
-
-  async function handleSave(e) {
-    e.preventDefault()
-    if (!name.trim() || !domain.trim()) return setError('Name and domain are required.')
-    setSaving(true)
-    setError('')
-    try {
-      const { data } = await api.post('/llms', {
-        name:        name.trim(),
-        domain:      domain.trim().replace(/^https?:\/\//, ''),
-        status,
-        color,
-        favicon_url: faviconSrc || null,
-      })
-      onSaved(data.llm)
-      onClose()
-    } catch (err) {
-      setError(err.response?.data?.error || 'Failed to add LLM.')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const previewLlm      = { favicon_url: faviconSrc }
-  const previewInitials = name ? name.slice(0, 2).toUpperCase() : 'LM'
-  const cleanDomain     = domain.replace(/^https?:\/\//, '') || 'domain.com'
-
+    if (!open) return
+    const close = (e) => { if (!ref.current?.contains(e.target)) setOpen(false) }
+    const esc = (e) => { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('mousedown', close)
+    document.addEventListener('keydown', esc)
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc) }
+  }, [open])
   return (
-    <Modal title="Add LLM" onClose={onClose}>
-      <form onSubmit={handleSave} className="space-y-5">
-        {error && <p className="text-danger text-xs">{error}</p>}
-
-        {/* Name */}
-        <div>
-          <label className="field-label">LLM Name</label>
-          <input
-            value={name} onChange={e => setName(e.target.value)}
-            className="field-input" placeholder="e.g. Mistral"
-          />
-        </div>
-
-        {/* Domain */}
-        <div>
-          <label className="field-label">URL / Domain</label>
-          <input
-            value={domain} onChange={e => setDomain(e.target.value)}
-            className="field-input" placeholder="e.g. mistral.ai"
-          />
-          <p className="text-[11px] mt-1.5" style={{ color: 'var(--t5)' }}>
-            Favicon will be fetched automatically from this domain.
-          </p>
-        </div>
-
-        {/* Color picker */}
-        <div>
-          <label className="field-label">Card Colour</label>
-          <div className="flex flex-wrap gap-2 mt-1">
-            {PRESET_COLORS.map(c => (
-              <button
-                key={c} type="button"
-                onClick={() => setColor(c)}
-                className="w-7 h-7 rounded-lg transition-all"
-                style={{
-                  background:    c,
-                  outline:       color === c ? `2px solid ${c}` : 'none',
-                  outlineOffset: '2px',
-                  opacity:       color === c ? 1 : 0.5,
-                }}
-              />
-            ))}
-          </div>
-
-          {/* Live preview */}
-          <div
-            className="flex items-center gap-3 mt-3 p-3 rounded-lg"
-            style={{ background: 'var(--bg-input)', border: '1px solid var(--border)' }}
-          >
-            <LLMAvatar llm={previewLlm} color={color} initials={previewInitials} size="sm" />
-            <div className="min-w-0">
-              <p className="text-xs font-semibold" style={{ color: 'var(--t1)' }}>{name || 'LLM Name'}</p>
-              <p className="text-[11px] font-mono" style={{ color: 'var(--t4)' }}>{cleanDomain}</p>
-            </div>
-            {faviconSrc && (
-              <span className="ml-auto text-[10px] font-mono shrink-0" style={{ color: 'var(--t4)' }}>
-                favicon found
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Status */}
-        <div>
-          <label className="field-label">Default Access</label>
-          <PillToggle segments={SEGMENTS} value={status} saving={false} onChange={setStatus} />
-        </div>
-
-        {/* Buttons */}
-        <div className="flex gap-2 pt-1">
-          <button type="button" onClick={onClose}
-            className="flex-1 py-2 rounded-lg text-sm transition-all"
-            style={{ border: '1px solid var(--border-input)', color: 'var(--t3)' }}>
-            Cancel
-          </button>
-          <button type="submit" disabled={saving}
-            className="flex-1 py-2 rounded-lg font-semibold text-sm transition-all disabled:opacity-50 glow-accent"
-            style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}>
-            {saving ? 'Saving…' : 'Add LLM'}
-          </button>
-        </div>
-      </form>
-    </Modal>
-  )
-}
-
-// ── Delete Confirm Modal ──────────────────────────────────────────────────────
-
-function DeleteModal({ llm, onClose, onDeleted }) {
-  const [deleting, setDeleting] = useState(false)
-
-  async function confirm() {
-    setDeleting(true)
-    try {
-      await api.delete(`/llms/${llm.id}`)
-      onDeleted(llm.id)
-      onClose()
-    } finally {
-      setDeleting(false)
-    }
-  }
-
-  return (
-    <Modal title="Remove LLM" onClose={onClose}>
-      <p className="text-sm mb-5" style={{ color: 'var(--t2)' }}>
-        Remove{' '}
-        <span className="font-semibold" style={{ color: 'var(--t1)' }}>{llm.name}</span>
-        {' '}from the policy? This cannot be undone.
-      </p>
-      <div className="flex gap-2">
-        <button onClick={onClose} className="modal-btn-cancel">Cancel</button>
-        <button onClick={confirm} disabled={deleting}
-          className="modal-btn-save"
-          style={{ background: deleting ? '#ef4444' : '#dc2626' }}>
-          {deleting ? <><span className="btn-spinner" /> Removing…</> : 'Remove'}
-        </button>
-      </div>
-    </Modal>
-  )
-}
-
-// ── LLM Card ──────────────────────────────────────────────────────────────────
-
-function LLMCard({ llm, onUpdate, onDelete }) {
-  const [saving,      setSaving]      = useState(false)
-  const [redirectUrl, setRedirectUrl] = useState(llm.redirect_to || '')
-  const redirectRef = useRef(null)
-  const color    = llm.color || LOGO_COLORS[llm.logo_key] || '#64748b'
-  const initials = LOGO_LABELS[llm.logo_key] || llm.name.slice(0, 2).toUpperCase()
-
-  async function handleStatusChange(next) {
-    setSaving(true)
-    try {
-      const { data } = await api.patch(`/llms/${llm.id}`, { status: next })
-      onUpdate(data.llm)
-    } finally { setSaving(false) }
-  }
-
-  async function setActionOnBlock(val) {
-    setSaving(true)
-    try {
-      const patch = { action_on_block: val }
-      if (val === 'hard_block') {
-        patch.redirect_to = null
-        setRedirectUrl('')
-      }
-      const { data } = await api.patch(`/llms/${llm.id}`, patch)
-      onUpdate(data.llm)
-    } finally { setSaving(false) }
-  }
-
-  function handleRedirectChange(e) {
-    const val = e.target.value
-    setRedirectUrl(val)
-    clearTimeout(redirectRef.current)
-    redirectRef.current = setTimeout(async () => {
-      try {
-        const { data } = await api.patch(`/llms/${llm.id}`, { redirect_to: val || null })
-        onUpdate(data.llm)
-      } catch {}
-    }, 600)
-  }
-
-  return (
-    <div className="card card-hover p-5 flex flex-col gap-4 animate-fade-in relative h-full">
-      {/* Delete button — always visible */}
-      <button
-        onClick={() => onDelete(llm)}
-        className="absolute top-3 right-3 p-1.5 rounded-md transition-colors"
-        style={{ color: '#6b7280' }}
-        onMouseEnter={e => { e.currentTarget.style.color = '#dc2626'; e.currentTarget.style.background = '#fef2f2' }}
-        onMouseLeave={e => { e.currentTarget.style.color = '#6b7280'; e.currentTarget.style.background = '' }}
-        title="Remove LLM"
-      >
-        <Trash2 size={13} />
+    <div ref={ref} style={{ position: 'relative' }}>
+      <button type="button" className="ds-ibtn" aria-label={`More actions for ${platform.name}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+        <MoreHorizontal size={16} />
       </button>
-
-      {/* Header */}
-      <div className="flex items-center gap-3">
-        <LLMAvatar llm={llm} color={color} initials={initials} />
-        <div className="min-w-0">
-          <p className="font-semibold text-sm" style={{ color: 'var(--t1)' }}>{llm.name}</p>
-          <p className="text-[11px] font-mono truncate" style={{ color: 'var(--t4)' }}>{llm.domain}</p>
-        </div>
-      </div>
-
-      {/* Status toggle */}
-      <PillToggle segments={SEGMENTS} value={llm.status} saving={saving} onChange={handleStatusChange} />
-
-      {/* Action on block */}
-      {llm.status === 'blocked' && (
-        <div className="flex flex-col gap-2">
-          <p className="text-[10px] uppercase tracking-widest" style={{ color: 'var(--t4)' }}>
-            Action on block
-          </p>
-          <PillToggle segments={BLOCK_SEGMENTS} value={llm.action_on_block} saving={saving} onChange={setActionOnBlock} />
-
-          {llm.action_on_block === 'redirect' && (
-            <div className="mt-1">
-              <input
-                type="url"
-                value={redirectUrl}
-                onChange={handleRedirectChange}
-                placeholder="e.g. https://approved-llm.company.com"
-                className="field-input text-xs"
-              />
-              <p className="text-[11px] mt-1.5" style={{ color: 'var(--t5)' }}>
-                Users will be redirected here when they try to access this LLM.
-              </p>
-            </div>
-          )}
+      {open && (
+        <div className="ds-menu" role="menu">
+          <button type="button" role="menuitem" onClick={() => { setOpen(false); onEdit() }}>Edit platform</button>
+          <button type="button" role="menuitem" className="danger" onClick={() => { setOpen(false); onDelete() }}>Remove platform</button>
         </div>
       )}
     </div>
   )
 }
-
-// ── Page ──────────────────────────────────────────────────────────────────────
 
 export default function LLMs() {
-  const [llms,      setLlms]      = useState([])
-  const [loading,   setLoading]   = useState(true)
-  const [showAdd,   setShowAdd]   = useState(false)
-  const [delTarget, setDelTarget] = useState(null)
+  const [llms, setLlms] = useState([])
+  const [activity, setActivity] = useState({})
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(null)
+  const [query, setQuery] = useState('')
+  const [busy, setBusy] = useState(new Set())
+  const [dialog, setDialog] = useState(null) // {kind:'add'} | {kind:'edit', platform} | {kind:'remove', platform}
+  const [toast, setToast] = useState(null)
 
-  useEffect(() => {
-    api.get('/llms')
-      .then(r => {
-        const loaded = r.data.llms
-        setLlms(loaded)
-
-        // Retroactively fetch favicons for any LLM that doesn't have one yet
-        loaded.filter(l => !l.favicon_url && l.domain).forEach(llm => {
-          const url = faviconUrl(llm.domain)
-          isValidFavicon(url).then(valid => {
-            if (!valid) return
-            api.patch(`/llms/${llm.id}`, { favicon_url: url })
-              .then(r => setLlms(prev => prev.map(l => l.id === r.data.llm.id ? r.data.llm : l)))
-              .catch(() => {})
-          })
-        })
-      })
-      .catch(console.error)
-      .finally(() => setLoading(false))
+  const notify = useCallback((message, type = 'success') => {
+    setToast({ message, type })
+    setTimeout(() => setToast(null), 3000)
   }, [])
 
-  function handleUpdate(updated) {
-    setLlms(prev => prev.map(l => l.id === updated.id ? updated : l))
+  const load = useCallback(() => Promise.all([
+    api.get('/llms').then(r => setLlms(r.data.llms)),
+    api.get('/llms/activity').then(r => setActivity(Object.fromEntries(r.data.activity.map(a => [a.id, a])))).catch(() => {}),
+  ]).then(() => setLoadError(null)).catch(() => setLoadError('Could not load platforms.')).finally(() => setLoading(false)), [])
+
+  useEffect(() => { load() }, [load])
+
+  async function changeAccess(platform, status) {
+    const before = platform.status
+    setBusy(prev => new Set(prev).add(platform.id))
+    setLlms(prev => prev.map(l => (l.id === platform.id ? { ...l, status } : l)))
+    try {
+      const { data } = await api.patch(`/llms/${platform.id}`, { status })
+      setLlms(prev => prev.map(l => (l.id === platform.id ? data.llm : l)))
+      notify(`${platform.name} set to ${ACCESS.find(a => a.value === status).label.toLowerCase()}`)
+    } catch (e) {
+      setLlms(prev => prev.map(l => (l.id === platform.id ? { ...l, status: before } : l)))
+      notify(e.response?.data?.error || 'Could not change access.', 'error')
+    } finally {
+      setBusy(prev => { const n = new Set(prev); n.delete(platform.id); return n })
+    }
   }
 
-  function handleAdded(llm) {
-    setLlms(prev => [...prev, llm])
+  async function remove(platform) {
+    await api.delete(`/llms/${platform.id}`)
+    setLlms(prev => prev.filter(l => l.id !== platform.id))
+    notify(`${platform.name} removed`)
   }
 
-  function handleDeleted(id) {
-    setLlms(prev => prev.filter(l => l.id !== id))
-  }
+  const counts = useMemo(() => {
+    const c = { allowed: 0, warn: 0, blocked: 0 }
+    llms.forEach(l => { c[l.status] = (c[l.status] ?? 0) + 1 })
+    return c
+  }, [llms])
+
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return q ? llms.filter(l => l.name.toLowerCase().includes(q) || l.domain.toLowerCase().includes(q)) : llms
+  }, [llms, query])
+
+  const summary = loading ? 'Loading…'
+    : `${llms.length} AI platform${llms.length === 1 ? '' : 's'} monitored. ${counts.allowed} allowed, ${counts.warn} on warn, ${counts.blocked} blocked.`
 
   return (
-    <div className="p-6 animate-fade-in">
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="text-lg font-semibold" style={{ color: 'var(--t1)' }}>LLM Control</h1>
-          <p className="text-sm mt-0.5" style={{ color: 'var(--t3)' }}>Manage access to AI platforms</p>
+    <div className="ds-content">
+      <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: '-0.01em' }}>LLM control</h1>
+          <p className="ds-caption" style={{ margin: 0, fontSize: 13 }}>{summary}</p>
         </div>
-        <button onClick={() => setShowAdd(true)} className="btn btn-primary">
-          <Plus size={14} />
-          Add LLM
-        </button>
+        <Button variant="primary" onClick={() => setDialog({ kind: 'add' })}><Plus size={16} aria-hidden="true" />Add platform</Button>
       </div>
 
-      {loading ? (
-        <div className="text-sm font-mono animate-pulse" style={{ color: 'var(--t5)' }}>Loading…</div>
-      ) : (
-        <div className="grid grid-cols-3 gap-4">
-          {llms.map(llm => (
-            <LLMCard
-              key={llm.id}
-              llm={llm}
-              onUpdate={handleUpdate}
-              onDelete={setDelTarget}
-            />
-          ))}
-        </div>
-      )}
+      <section aria-label="Access summary" className="ds-card" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', overflow: 'hidden' }}>
+        {ACCESS.map((a, i) => (
+          <div key={a.value} style={{ padding: '16px 22px', display: 'flex', flexDirection: 'column', gap: 8, borderRight: i < ACCESS.length - 1 ? '1px solid var(--ds-hairline)' : 0 }}>
+            <div className="ds-label" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 999, background: a.dot }} />{a.value === 'blocked' ? 'Blocked' : a.label}
+            </div>
+            <div className="ds-num" style={{ fontSize: 28, fontWeight: 600, letterSpacing: '-0.02em', lineHeight: 1 }}>{loading ? '—' : counts[a.value]}</div>
+            <div className="ds-caption">{a.meaning}</div>
+          </div>
+        ))}
+      </section>
 
-      {showAdd   && <AddLLMModal onClose={() => setShowAdd(false)} onSaved={handleAdded} />}
-      {delTarget && <DeleteModal llm={delTarget} onClose={() => setDelTarget(null)} onDeleted={handleDeleted} />}
+      <section aria-label="Platforms" className="ds-card" style={{ overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '16px 22px 12px', flexWrap: 'wrap' }}>
+          <h2 className="ds-card-title">Platforms</h2>
+          <div style={{ position: 'relative', display: 'flex', alignItems: 'center', width: 240, maxWidth: '100%' }}>
+            <Search size={16} aria-hidden="true" style={{ position: 'absolute', left: 11, color: 'var(--ds-text-4)' }} />
+            <input type="search" className="ds-search" aria-label="Filter platforms" placeholder="Filter by name or domain" value={query} onChange={e => setQuery(e.target.value)}
+              style={{ background: 'var(--ds-surface)', height: 34, paddingLeft: 34, paddingRight: 12 }} />
+          </div>
+        </div>
+        <div style={{ overflowX: 'auto' }}>
+          <div role="table" aria-label="Platforms" style={{ minWidth: 860 }}>
+            <div role="row" className="ds-label" style={{ display: 'grid', gridTemplateColumns: GRID, gap: 12, alignItems: 'center', padding: '8px 22px', borderTop: '1px solid var(--ds-hairline)', borderBottom: '1px solid var(--ds-hairline)', background: 'var(--ds-subtle)', letterSpacing: '0.06em' }}>
+              <span role="columnheader">Platform</span>
+              <span role="columnheader">Access for everyone</span>
+              <span role="columnheader">Violations, 14d</span>
+              <span role="columnheader">Last violation</span>
+              <span role="columnheader" className="ds-sr-only">Actions</span>
+            </div>
+            {loading ? (
+              <div className="ds-caption" style={{ padding: 32, textAlign: 'center' }}>Loading platforms…</div>
+            ) : loadError ? (
+              <div role="alert" style={{ padding: 32, textAlign: 'center', color: 'var(--ds-block-fg)', fontSize: 13 }}>{loadError}</div>
+            ) : visible.length === 0 ? (
+              <div style={{ padding: '40px 24px', textAlign: 'center' }}>
+                <p style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>{query ? 'No platforms match this filter' : 'No platforms yet'}</p>
+                <p className="ds-caption" style={{ margin: '6px 0 0' }}>{query ? 'Try a different name or domain.' : 'Add the AI tools your organisation uses.'}</p>
+              </div>
+            ) : visible.map(l => {
+              const act = activity[l.id]
+              const n = act?.violations_14d ?? 0
+              const covered = isCovered(l.domain)
+              let redirectHost = null
+              if (l.status === 'blocked' && l.action_on_block === 'redirect' && l.redirect_to) {
+                try { redirectHost = new URL(l.redirect_to).hostname } catch { redirectHost = null }
+              }
+              return (
+                <div key={l.id} role="row" className="ds-row" style={{ display: 'grid', gridTemplateColumns: GRID, gap: 12, alignItems: 'center', padding: '12px 22px', minHeight: 64, boxSizing: 'border-box', borderBottom: '1px solid var(--ds-hairline)', fontSize: 13 }}>
+                  <span role="cell" style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                    <LetterTile name={l.name} />
+                    <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0, lineHeight: 1.3 }}>
+                      <span style={{ fontWeight: 500 }}>{l.name}</span>
+                      <span className="ds-mono" style={{ fontSize: 11, color: 'var(--ds-text-3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{l.domain}</span>
+                      {!covered && <span style={{ fontSize: 11, color: 'var(--ds-warn-fg)' }}>Not enforced: the extension does not run here yet</span>}
+                    </span>
+                  </span>
+                  <span role="cell" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <AccessSegment platform={l} disabled={busy.has(l.id)} onChange={s => changeAccess(l, s)} />
+                    {redirectHost && <span style={{ fontSize: 11, color: 'var(--ds-text-3)' }}>Redirects to <span className="ds-mono">{redirectHost}</span></span>}
+                  </span>
+                  <span role="cell" className="ds-num" style={{ color: n ? 'var(--ds-ink)' : 'var(--ds-text-4)' }}>{n}</span>
+                  <span role="cell" style={{ color: 'var(--ds-text-3)' }} title={act?.last_violation_at ? new Date(act.last_violation_at).toLocaleString('en-GB') : undefined}>
+                    {act?.last_violation_at ? relativeTime(act.last_violation_at) : 'None yet'}
+                  </span>
+                  <span role="cell" style={{ display: 'flex', justifyContent: 'flex-end', gap: 2 }}>
+                    <button type="button" className="ds-ibtn" aria-label={`Edit ${l.name}`} onClick={() => setDialog({ kind: 'edit', platform: l })}><Pencil size={15} /></button>
+                    <RowMenu platform={l} onEdit={() => setDialog({ kind: 'edit', platform: l })} onDelete={() => setDialog({ kind: 'remove', platform: l })} />
+                  </span>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 22px', fontSize: 12, color: 'var(--ds-text-3)' }}>
+          <Info size={14} aria-hidden="true" style={{ flex: 'none' }} />
+          <span>Access changes apply to every connected browser within a minute. Rules run on every platform the extension covers, whatever its access.</span>
+        </div>
+      </section>
+
+      {(dialog?.kind === 'add' || dialog?.kind === 'edit') && (
+        <PlatformDialog key={dialog.platform?.id ?? 'new'} platform={dialog.platform} onClose={() => setDialog(null)}
+          onSaved={(llm, msg) => { setLlms(prev => (prev.some(x => x.id === llm.id) ? prev.map(x => (x.id === llm.id ? llm : x)) : [...prev, llm])); notify(msg); load() }} />
+      )}
+      {dialog?.kind === 'remove' && (
+        <RemoveDialog platform={dialog.platform} onClose={() => setDialog(null)} onConfirm={() => remove(dialog.platform)} />
+      )}
+      {toast && <Toast message={toast.message} type={toast.type} />}
     </div>
+  )
+}
+
+function RemoveDialog({ platform, onClose, onConfirm }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  async function go() {
+    setBusy(true); setError(null)
+    try { await onConfirm(); onClose() } catch (e) { setError(e.response?.data?.error || 'Could not remove the platform.'); setBusy(false) }
+  }
+  return (
+    <Dialog title={`Remove ${platform.name}`} width={440} onClose={onClose}
+      footer={<><span /><div style={{ display: 'flex', gap: 8 }}>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button className="danger" onClick={go} disabled={busy}>{busy ? 'Removing…' : 'Remove'}</Button>
+      </div></>}>
+      <p style={{ margin: 0, fontSize: 14, color: 'var(--ds-text-2)' }}>
+        {platform.domain} leaves the list and its access setting is dropped. Rules keep running there if the extension covers the site. Past violations are kept.
+      </p>
+      {error && <p className="ds-error" role="alert" style={{ marginTop: 12 }}>{error}</p>}
+    </Dialog>
   )
 }

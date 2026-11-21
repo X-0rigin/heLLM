@@ -359,6 +359,29 @@ function ScopeSelect({ value, onChange, options, placeholder, loading }) {
 
 // ── Add / Edit Rule Modal ─────────────────────────────────────────────────────
 
+// How a plain-text keyword matches. Regex patterns ignore it.
+function MatchModePicker({ value, onChange }) {
+  return (
+    <div className="mt-3">
+      <label className="field-label">Match</label>
+      <div className="flex gap-4">
+        {[['exact', 'Exact word'], ['contains', 'Contains']].map(([mode, label]) => (
+          <label key={mode} className="radio-label">
+            <input type="radio" name="matchMode" value={mode}
+              checked={value === mode} onChange={() => onChange(mode)} className="accent-blue-600" />
+            {label}
+          </label>
+        ))}
+      </div>
+      <p className="text-[11px] mt-1.5" style={{ color: 'var(--t5)' }}>
+        {value === 'exact'
+          ? 'Matches the whole word or phrase only: "hell" does not match "hello".'
+          : 'Matches anywhere, including inside longer words: "hell" also matches "hello".'}
+      </p>
+    </div>
+  )
+}
+
 function RuleModal({ rule, onClose, onSaved, existingKeywords = [], onEditExisting }) {
   const isEdit = !!rule
 
@@ -367,6 +390,7 @@ function RuleModal({ rule, onClose, onSaved, existingKeywords = [], onEditExisti
   const [action,   setAction]   = useState(rule?.action    || 'warn')
   const [notify,   setNotify]   = useState(rule?.notify    || 'none')
   const [note,     setNote]     = useState(rule?.note      || '')
+  const [matchMode, setMatchMode] = useState(rule?.match_mode || 'exact')
   const [saving,      setSaving]      = useState(false)
   const [error,       setError]       = useState('')
   const [conflictId,  setConflictId]  = useState(null)
@@ -449,7 +473,7 @@ function RuleModal({ rule, onClose, onSaved, existingKeywords = [], onEditExisti
     setError('')
 
     try {
-      const base = { action, note: note.trim() || null, rule_type: ruleType, notify, scope, scope_id: scopeId }
+      const base = { action, note: note.trim() || null, rule_type: ruleType, notify, scope, scope_id: scopeId, match_mode: matchMode }
 
       let singleKw = null
       let batchKws = null
@@ -558,6 +582,7 @@ function RuleModal({ rule, onClose, onSaved, existingKeywords = [], onEditExisti
                   placeholder="Type a keyword and press Enter or comma…"
                 />
               )}
+              <MatchModePicker value={matchMode} onChange={setMatchMode} />
             </div>
           )}
 
@@ -623,6 +648,7 @@ function RuleModal({ rule, onClose, onSaved, existingKeywords = [], onEditExisti
                       placeholder="Type a keyword and press Enter or comma…"
                     />
                   )}
+                  {customPiiMode === 'keyword' && <MatchModePicker value={matchMode} onChange={setMatchMode} />}
 
                   {customPiiMode === 'regex' && (
                     <RegexInput
@@ -1042,7 +1068,14 @@ export default function Rules() {
                           <div className="font-mono text-[10px] truncate max-w-[220px]" style={{ color: 'var(--t5)' }}>{pattern}</div>
                         </div>
                       ) : (
-                        <span className="font-mono text-sm" style={{ color: 'var(--t1)' }}>{pattern}</span>
+                        <span className="inline-flex items-center gap-2">
+                          <span className="font-mono text-sm" style={{ color: 'var(--t1)' }}>{pattern}</span>
+                          {r.match_mode === 'contains' && r.rule_type !== 'regex' && r.rule_type !== 'file' && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded border"
+                                  title="Matches inside longer words"
+                                  style={{ color: 'var(--t4)', borderColor: 'var(--border)' }}>contains</span>
+                          )}
+                        </span>
                       )
                     })()}
                   </td>

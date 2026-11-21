@@ -296,8 +296,8 @@ export default function Violations() {
   }, [])
 
   // Violations
-  const load = useCallback(() => {
-    setLoading(true)
+  const load = useCallback((quiet = false) => {
+    if (quiet !== true) setLoading(true)
     const params = { limit: pageSize, offset: page * pageSize }
     if (actionFilt)      params.action    = actionFilt
     if (statusFilt)      params.status    = statusFilt
@@ -313,6 +313,19 @@ export default function Violations() {
   }, [actionFilt, statusFilt, llmFilt, typeFilt, from, to, page, pageSize, debouncedSearch])
 
   useEffect(() => { load() }, [load])
+
+  // New violations arrive while the page is open: refresh the visible page and
+  // the totals every 15 seconds while the tab is visible, and on return to it.
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState !== 'visible') return
+      load(true)
+      api.get('/violations/stats').then(r => setStats(r.data)).catch(() => {})
+    }
+    const timer = setInterval(refresh, 15000)
+    document.addEventListener('visibilitychange', refresh)
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', refresh) }
+  }, [load])
 
   // Status update helpers
   async function updateStatus(id, newStatus) {

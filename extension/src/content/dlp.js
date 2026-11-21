@@ -1,5 +1,6 @@
 // heLLM content script — multi-LLM support
 import { ruleMatches, replaceMatches } from '../lib/matching.js';
+import { safeRedirect } from '../lib/llm-access.js';
 
 // ── Extension context guard ───────────────────────────────────────────────────
 function isExtensionValid() {
@@ -481,6 +482,36 @@ function attachUploadBlockers() {
 }
 
 // ── Block overlay (full-page hard block) ──────────────────────────────────────
+// Platform on "Warn": a notice on every visit. Rules keep running underneath.
+// Built with textContent only; the platform name comes from org policy.
+function showWarnNotice(llmName) {
+  const mount = () => {
+    if (document.getElementById('hellm-warn-notice')) return;
+    const bar = document.createElement('div');
+    bar.id = 'hellm-warn-notice';
+    bar.setAttribute('role', 'status');
+    bar.style.cssText = [
+      'position:fixed', 'top:0', 'left:0', 'right:0', 'z-index:2147483646',
+      'background:#FBF1DA', 'color:#7A4F00', 'border-bottom:1px solid #E1A72E',
+      'font:500 13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif',
+      'padding:10px 16px', 'display:flex', 'align-items:center', 'justify-content:center', 'gap:12px',
+    ].join(';');
+    const text = document.createElement('span');
+    const strong = document.createElement('strong');
+    strong.textContent = llmName || 'This AI tool';
+    text.append(strong, ' is on your organisation\'s caution list. Your company\'s data rules still apply here.');
+    const ok = document.createElement('button');
+    ok.type = 'button';
+    ok.textContent = 'Got it';
+    ok.style.cssText = 'padding:4px 12px;border-radius:6px;border:1px solid #E1A72E;background:#fff;color:#7A4F00;font-weight:600;font-size:12px;font-family:inherit;cursor:pointer';
+    ok.addEventListener('click', () => bar.remove());
+    bar.append(text, ok);
+    document.body.prepend(bar);
+  };
+  if (document.body) mount();
+  else document.addEventListener('DOMContentLoaded', mount, { once: true });
+}
+
 function showBlockOverlay(llmName, redirectUrl) {
   if (blockOverlayShown) return;
   blockOverlayShown = true;
@@ -1101,10 +1132,12 @@ chrome.runtime.sendMessage({ type: 'GET_LLM_STATUS', url: location.href }, (resp
   if (!resp?.ok || !resp.llm) return;
   const { status, name, action_on_block, redirect_to } = resp.llm;
   console.log(`[heLLM content] LLM status: ${name} → ${status}`);
+  if (status === 'warn') { showWarnNotice(name); return; }
   if (status !== 'blocked') return;
-  if (action_on_block === 'redirect' && redirect_to) {
-    console.log(`[heLLM content] Redirecting to: ${redirect_to}`);
-    location.href = redirect_to;
+  const redirect = action_on_block === 'redirect' ? safeRedirect(redirect_to) : null;
+  if (redirect) {
+    console.log(`[heLLM content] Redirecting to: ${redirect}`);
+    location.href = redirect;
   } else {
     console.log(`[heLLM content] Showing block overlay for: ${name}`);
     showBlockOverlay(name, null);
@@ -1119,7 +1152,7 @@ setInterval(() => { if (enabled) refreshPolicy(); }, POLICY_REFRESH_MS);
 
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg.type === 'SET_ENABLED') applyEnabled(msg.enabled);
-  if (msg.type === 'SHOW_BLOCK_OVERLAY') showBlockOverlay(msg.llmName, msg.redirectUrl || null);
+  if (msg.type === 'SHOW_BLOCK_OVERLAY') showBlockOverlay(msg.llmName, safeRedirect(msg.redirectUrl));
   if (msg.type === 'SHOW_SCAN_RESULTS') showScanResultsModal(msg.payload);
 });
 

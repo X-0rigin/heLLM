@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "heLLM Guard \u2014 Enterprise AI Security",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "description": "Stop employees from leaking sensitive data to ChatGPT, Claude, and Gemini. Real-time DLP for AI tools.",
   "permissions": [
     "storage",

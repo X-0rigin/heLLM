@@ -3,6 +3,7 @@ console.log('[heLLM background] Service worker started.');
 
 import { CONSOLE_URL, TARGET_URLS, READY_TIMEOUT_MS, INJECT_TIMEOUT_MS, SAFE_PASTE_LIMIT_CHARS, platformFromUrl } from '../lib/config.js';
 import { MSG } from '../lib/messages.js';
+import { matchLlm, safeRedirect, accessFor } from '../lib/llm-access.js';
 import { KEYS } from '../lib/storage.js';
 import { ensureRegistered, RegisterError } from '../lib/device.js';
 import { authedFetch, createContext, createTransfer, BackendError } from '../lib/api.js';
@@ -191,10 +192,6 @@ chrome.notifications.onClicked.addListener((notifId) => {
 });
 
 // ── Find LLM matching a URL ───────────────────────────────────────────────────
-function matchLlm(url, llms) {
-  if (!url || !Array.isArray(llms)) return null;
-  return llms.find(l => url.includes(l.domain)) || null;
-}
 
 // ── Message router ────────────────────────────────────────────────────────────
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -276,13 +273,14 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
 
   const { hellm_llms } = await chrome.storage.local.get(['hellm_llms']);
   const llm = matchLlm(tab.url, hellm_llms || []);
-  if (!llm || llm.status !== 'blocked') return;
+  if (accessFor(llm) !== 'block') return;
 
   console.log(`[heLLM background] Tab ${tabId} navigated to blocked LLM: ${llm.name}. Action: ${llm.action_on_block}`);
 
-  if (llm.action_on_block === 'redirect' && llm.redirect_to) {
-    console.log(`[heLLM background] Redirecting tab ${tabId} to: ${llm.redirect_to}`);
-    chrome.tabs.update(tabId, { url: llm.redirect_to });
+  const redirect = llm.action_on_block === 'redirect' ? safeRedirect(llm.redirect_to) : null;
+  if (redirect) {
+    console.log(`[heLLM background] Redirecting tab ${tabId} to: ${redirect}`);
+    chrome.tabs.update(tabId, { url: redirect });
   } else {
     const logoUrl = chrome.runtime.getURL('hellm-logo.png');
     chrome.scripting.executeScript({

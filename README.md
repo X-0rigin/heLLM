@@ -189,10 +189,10 @@ Sign in with the administrator you created.
 ```bash
 cd extension
 npm install
-npm run dev                   # builds dist/ against http://localhost:3000
+npm run dev                   # builds dist-dev/ against http://localhost:3000
 ```
 
-Open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked**, and select `extension/dist`. To test managed enrolment locally, follow [docs/LOCAL-MANAGED-TESTING.md](docs/LOCAL-MANAGED-TESTING.md).
+Open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked**, and select `extension/dist-dev`. `npm run build` writes the store build to `extension/dist` instead, so the two never mix. To test managed enrolment locally, follow [docs/LOCAL-MANAGED-TESTING.md](docs/LOCAL-MANAGED-TESTING.md).
 
 ## Configuration
 

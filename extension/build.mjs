@@ -22,7 +22,11 @@ if (!config) {
   process.exit(1)
 }
 
-const dist = 'dist'
+// Local and store builds never share a folder, so a store build cannot replace
+// the copy loaded in Chrome for local testing (and point it at production).
+//   dev        → dist-dev/  (load unpacked from here; talks to localhost)
+//   production → dist/      (zip for the Chrome Web Store; talks to api.hellm.io)
+const dist = mode === 'dev' ? 'dist-dev' : 'dist'
 mkdirSync(dist, { recursive: true })
 
 // ── Bundle the three entry points ────────────────────────────────────────────

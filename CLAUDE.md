@@ -30,8 +30,8 @@ cd dashboard && npm run dev
 npm run build
 
 # extension
-cd extension && npm run dev          # build with API_BASE=localhost:3000
-npm run build                        # build with API_BASE=api.hellm.io (PRODUCTION)
+cd extension && npm run dev          # build to dist-dev/ with API_BASE=localhost:3000 (load unpacked from here)
+npm run build                        # build to dist/ with API_BASE=api.hellm.io (PRODUCTION, store zip)
 ```
 
 ## Deploy — read before you push

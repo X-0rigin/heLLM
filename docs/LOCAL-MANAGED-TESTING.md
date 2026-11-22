@@ -10,7 +10,7 @@ jepdpmnmkjmfelcpekkpomedmmhgalio
 ```
 
 `npm run dev` in `extension/` prints this ID. It comes from the public key in
-`extension/dev-key.mjs`, which `build.mjs` adds to `dist/manifest.json` in dev builds
+`extension/dev-key.mjs`, which `build.mjs` adds to `dist-dev/manifest.json` in dev builds
 only. Production builds carry no key, so the Web Store assigns the real ID.
 
 ## 1. Build and load the extension
@@ -20,7 +20,7 @@ cd extension && npm run dev
 ```
 
 Open `chrome://extensions`, turn on Developer mode, and remove any earlier unpacked
-copy. Choose **Load unpacked**, select `extension/dist`, and check that the card shows
+copy. Choose **Load unpacked**, select `extension/dist-dev`, and check that the card shows
 the ID above. The ID change means a new, empty extension storage.
 
 ## 2. Start the backend and create a key

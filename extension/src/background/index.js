@@ -5,6 +5,7 @@ import { CONSOLE_URL, TARGET_URLS, READY_TIMEOUT_MS, INJECT_TIMEOUT_MS, SAFE_PAS
 import { MSG } from '../lib/messages.js';
 import { matchLlm, safeRedirect, accessFor } from '../lib/llm-access.js';
 import { KEYS } from '../lib/storage.js';
+import { recordActivity } from '../lib/activity.js';
 import { ensureRegistered, RegisterError } from '../lib/device.js';
 import { authedFetch, createContext, createTransfer, BackendError } from '../lib/api.js';
 import { buildEnvelope } from '../lib/envelope.js';
@@ -108,7 +109,10 @@ async function fetchAndStorePolicy() {
 
 // ── Report violation ──────────────────────────────────────────────────────────
 async function reportViolation(payload) {
-  const stored = await chrome.storage.local.get(['hellm_user_email', 'hellm_user_name']);
+  const stored = await chrome.storage.local.get(['hellm_user_email', 'hellm_user_name', KEYS.ACTIVITY]);
+  // The popup's latest-activity line; recorded even if the report below fails.
+  const activity = recordActivity(stored[KEYS.ACTIVITY], { keyword: payload.keyword, action: payload.action });
+  if (activity && activity !== stored[KEYS.ACTIVITY]) await chrome.storage.local.set({ [KEYS.ACTIVITY]: activity });
 
   const body = buildViolationBody(payload, stored);
 

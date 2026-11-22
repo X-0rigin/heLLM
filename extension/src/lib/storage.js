@@ -18,6 +18,7 @@ export const KEYS = {
   LLMS:           'hellm_llms',
   CARRY:          'hellm_carry',          // { enabled, source } from GET /api/policy
   LAST_SYNC:      'hellm_last_sync',
+  ACTIVITY:       'hellm_activity',       // { day, today, last } see lib/activity.js
 };
 
 function area() {

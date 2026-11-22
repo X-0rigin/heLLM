@@ -28,6 +28,9 @@ export const chatgpt = makeHandler({
     'div[contenteditable="true"][data-id="root"]',
     'form div[contenteditable="true"][role="textbox"]',
     'form div[contenteditable="true"]',
+    // Newer layout (seen signed out, 2026-11): a plain textarea named "prompt".
+    'textarea[name="prompt"]',
+    '#mobile-composer-prompt',
   ],
   fileInputSelectors: [
     'form input[type="file"]',

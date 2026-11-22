@@ -113,7 +113,21 @@ function selectAll(element) {
 // React/Lexical/ProseMirror editors listen for `paste` and read clipboardData;
 // a synthetic paste is the safest way in without breaking the editor model.
 // If the DOM did not pick the text up, fall back to direct mutation + input.
+// Plain <textarea>/<input> composers (ChatGPT's newer layout) are React
+// controlled: set the value through the native setter so React sees the change,
+// then announce it with an input event.
+function setNativeValue(element, text) {
+  const proto = element.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(proto, 'value').set.call(element, text);
+  element.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+}
+
 export function injectViaPaste(element, text) {
+  if (element.tagName === 'TEXTAREA' || element.tagName === 'INPUT') {
+    element.focus();
+    setNativeValue(element, text);
+    return;
+  }
   element.focus();
   selectAll(element);
 
@@ -131,6 +145,7 @@ export function injectViaPaste(element, text) {
 // Quill (Gemini) keeps its own model: direct mutation works only when followed
 // by an `input` event so its MutationObserver reconciles.
 export function injectViaInputEvent(element, text) {
+  if (element.tagName === 'TEXTAREA' || element.tagName === 'INPUT') { element.focus(); setNativeValue(element, text); return; }
   element.focus();
   element.innerText = text;
   element.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
@@ -249,10 +264,19 @@ export function makeHandler({
 }) {
   const selectors = { userSelectors, assistantSelectors };
 
-  function composerOrThrow() {
-    const el = querySelectorFirstHit(inputSelectors);
-    if (!el) throw new Error('Input not found check selectors');
-    return el;
+  // A freshly opened tab may render its composer late (single-page apps
+  // hydrate after load), so wait for it rather than failing on the first look.
+  function waitForComposer(waitMs) {
+    const found = querySelectorFirstHit(inputSelectors);
+    if (found) return Promise.resolve(found);
+    return new Promise((resolve, reject) => {
+      const observer = new MutationObserver(() => {
+        const el = querySelectorFirstHit(inputSelectors);
+        if (el) { observer.disconnect(); clearTimeout(timer); resolve(el); }
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      const timer = setTimeout(() => { observer.disconnect(); reject(new Error('Input not found check selectors')); }, waitMs);
+    });
   }
 
   return {
@@ -262,16 +286,16 @@ export function makeHandler({
     extractChatTitle: () => extractTitle(productName, titleH1),
     waitForInputReady: (cb) => waitForInputReady(inputSelectors, cb),
 
-    inject(text) {
+    async inject(text, { waitMs = 8000 } = {}) {
       if (typeof text !== 'string' || text.length === 0) throw new Error('Inject empty text');
-      injectText(composerOrThrow(), text);
+      injectText(await waitForComposer(waitMs), text);
       console.log(tag, `injected ${text.length} chars`);
     },
 
-    async injectFile({ content, filename, framingText }) {
+    async injectFile({ content, filename, framingText }, { waitMs = 8000 } = {}) {
       if (typeof content !== 'string' || content.length === 0) throw new Error('Inject empty text');
       if (beforeInjectFile) beforeInjectFile();
-      const composer = composerOrThrow();
+      const composer = await waitForComposer(waitMs);
       const file = new File([content], filename || 'hellm-transfer.txt', { type: 'text/plain' });
       if (!attachFile(composer, file, fileInputSelectors, tag)) throw new Error('File attach failed');
       // Let the upload chip render before touching the composer: the focus

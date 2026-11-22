@@ -55,7 +55,7 @@ const LLM_CONFIGS = {
     submitSelectors: ['button[aria-label="Send message"]', 'button[type="submit"]'],
   },
   'chatgpt.com': {
-    inputSelectors:  ['#prompt-textarea', '[contenteditable="true"]'],
+    inputSelectors:  ['#prompt-textarea', 'textarea[name="prompt"]', '[contenteditable="true"]'],
     submitSelectors: ['button[data-testid="send-button"]', 'button[aria-label="Send prompt"]']
   },
   'gemini.google.com': {

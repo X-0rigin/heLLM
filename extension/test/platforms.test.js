@@ -59,7 +59,7 @@ for (const [name, c] of Object.entries(CASES)) {
     assert.equal(HANDLERS[name].scrollToMessage(99), false);
   });
 
-  test(`${name}: inject never submits and fills the composer through events`, () => {
+  test(`${name}: inject never submits and fills the composer through events`, async () => {
     installDom(name, c.url);
     const composer = document.querySelector(c.input);
     const seen = [];
@@ -67,7 +67,7 @@ for (const [name, c] of Object.entries(CASES)) {
     const form = composer.closest('form');
     if (form) form.addEventListener('submit', () => seen.push({ type: 'form-submit' }));
 
-    HANDLERS[name].inject('Hello from the other side');
+    await HANDLERS[name].inject('Hello from the other side');
     const types = seen.map((s) => s.type);
     assert.ok(!types.includes('submit') && !types.includes('form-submit') && !types.includes('keydown'), 'no submit');
     if (name === 'gemini') {
@@ -79,7 +79,7 @@ for (const [name, c] of Object.entries(CASES)) {
       // jsdom does not apply the paste, so the fallback input path fires too
       assert.ok(types.includes('input'));
     }
-    assert.throws(() => HANDLERS[name].inject(''), /Inject empty text/);
+    await assert.rejects(HANDLERS[name].inject(''), /Inject empty text/);
   });
 
   test(`${name}: injectFile attaches via the file input or a drop, then injects the framing text`, async () => {
@@ -98,10 +98,39 @@ for (const [name, c] of Object.entries(CASES)) {
   });
 }
 
-test('claude: inject throws when the composer is missing', () => {
+test('claude: inject fails when the composer never appears', async () => {
   const dom = installDom('claude', CASES.claude.url);
   dom.window.document.querySelector('form').remove();
-  assert.throws(() => HANDLERS.claude.inject('x'), /Input not found/);
+  await assert.rejects(HANDLERS.claude.inject('x', { waitMs: 50 }), /Input not found/);
+});
+
+test('inject waits for a composer that renders after the tab loads', async () => {
+  const dom = installDom('claude', CASES.claude.url);
+  const form = dom.window.document.querySelector('form');
+  const html = form.outerHTML;
+  form.remove();
+  setTimeout(() => dom.window.document.body.insertAdjacentHTML('beforeend', html), 30);
+  const seen = [];
+  dom.window.document.addEventListener('paste', (e) => seen.push(e.clipboardData.getData('text/plain')), true);
+  await HANDLERS.claude.inject('late composer', { waitMs: 1000 });
+  assert.deepEqual(seen, ['late composer']);
+});
+
+test('chatgpt: the newer textarea composer is filled through its native value setter', async () => {
+  const dom = installDom('chatgpt', CASES.chatgpt.url);
+  const d = dom.window.document;
+  d.querySelector('#prompt-textarea').remove();
+  d.querySelectorAll('[contenteditable]').forEach((e) => e.remove());
+  d.body.insertAdjacentHTML('beforeend', '<form><textarea id="mobile-composer-prompt" name="prompt" placeholder="Ask ChatGPT"></textarea></form>');
+  const ta = d.querySelector('textarea[name="prompt"]');
+  const inputs = [];
+  ta.addEventListener('input', (e) => inputs.push(e.data));
+  let submitted = false;
+  ta.closest('form').addEventListener('submit', () => { submitted = true; });
+  await HANDLERS.chatgpt.inject('carry me over');
+  assert.equal(ta.value, 'carry me over');
+  assert.deepEqual(inputs, ['carry me over']);
+  assert.equal(submitted, false, 'never submits');
 });
 
 test('chatgpt: file mode refuses on a logged-out page with an actionable message', async () => {

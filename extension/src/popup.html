@@ -7,163 +7,219 @@
 </head>
 <body>
 
-  <!-- ── Login View ── -->
-  <div id="login-view" style="display:none">
-    <div class="header">
-      <div class="brand">
-        <div class="brand-logo"><img src="brand/hellm-mark-dark.svg" alt="heLLM" /></div>
-        <div>
-          <div class="brand-name">heLLM Guard</div>
-          <div class="brand-sub">LLM Security</div>
-        </div>
+  <!-- ── Header (both views) ── -->
+  <header class="hdr">
+    <div class="hdr-brand">
+      <img src="brand/hellm-mark-dark.svg" alt="heLLM" width="26" height="26" />
+      <div class="hdr-text">
+        <span class="hdr-name">heLLM <span class="hdr-suffix">Guard</span></span>
+        <span class="hdr-sub" id="hdr-sub">&nbsp;</span>
       </div>
     </div>
-    <div class="login-body">
-      <div class="login-title" id="login-title">Sign in</div>
-      <div class="login-subtitle" id="login-subtitle">Enter your credentials to continue</div>
-      <div class="login-field">
-        <input type="email" id="login-email" class="login-input" placeholder="Email" autocomplete="email" />
-        <small class="email-status" id="email-status"></small>
-      </div>
-      <div class="login-field">
-        <input type="password" id="login-password" class="login-input" placeholder="Password" autocomplete="current-password" />
-      </div>
-      <div class="login-error" id="login-error"></div>
-      <button class="login-btn" id="login-btn">Sign In</button>
-      <a href="#" id="forgot-link" class="forgot-link">Forgot password?</a>
-    </div>
-
-    <div class="signup-section" id="signup-section">
-      <div class="signup-block">
-        <div class="signup-title">New to heLLM?</div>
-        <div class="signup-subtitle">Free to get started &mdash; no credit card required</div>
-        <a href="https://hellm.io/signup" target="_blank" class="signup-link" id="signup-link">
-          Create account at hellm.io &rarr;
-        </a>
-      </div>
-      <div class="signup-block">
-        <div class="signup-title">Got an invite from your admin?</div>
-        <div class="signup-subtitle">Use the credentials sent to your email</div>
-      </div>
-    </div>
-  </div>
-
-  <!-- ── Main View ── -->
-  <div id="main-view" style="display:none">
-
-    <!-- Header -->
-    <div class="header">
-      <div class="brand">
-        <div class="brand-logo"><img src="brand/hellm-mark-dark.svg" alt="heLLM" /></div>
-        <div>
-          <div class="brand-name">heLLM Guard</div>
-          <div class="brand-sub">LLM Security</div>
-        </div>
-      </div>
-      <div class="llm-pill" id="llm-pill">
-        <span class="llm-label" id="llm-label">Detecting&hellip;</span>
-      </div>
-    </div>
-
-    <!-- Password reset banner (hidden by default) -->
-    <div id="reset-banner" style="display:none">
-      <div class="reset-banner">
-        <span class="reset-icon">&#x26A0;&#xFE0F;</span>
-        <div class="reset-text">
-          <strong>Temporary password</strong>
-          <span>Please change your password.</span>
-        </div>
-        <a href="#" id="reset-banner-change" class="reset-link">Change &rarr;</a>
-      </div>
-    </div>
-
-    <!-- Status card -->
-    <div class="status-card disabled" id="status-card">
-      <div class="status-left">
-        <div class="status-dot"></div>
-        <div>
-          <div class="status-label" id="status-label">Loading</div>
-          <div class="status-desc" id="status-desc">Checking status&hellip;</div>
-        </div>
-      </div>
-      <!-- Toggle only visible for admins -->
-      <label class="switch" id="toggle-wrap" title="Enable protection" style="display:none">
-        <input type="checkbox" id="toggle" />
-        <span class="slider"></span>
-      </label>
-    </div>
-
-    <!-- Stats -->
-    <div class="stats">
-      <div class="stat">
-        <div class="stat-value" id="rule-count">&mdash;</div>
-        <div class="stat-label">Active Rules</div>
-      </div>
-      <div class="stat">
-        <div class="stat-value" id="llm-count">&mdash;</div>
-        <div class="stat-label">LLMs Monitored</div>
-      </div>
-    </div>
-
-    <!-- User info -->
-    <div class="user-info" id="user-info">
-      <div class="user-avatar" id="user-avatar"></div>
-      <div class="user-detail">
-        <div class="user-name" id="user-name"></div>
-        <div class="user-email" id="user-email-display"></div>
-        <div class="user-org" id="user-org"></div>
-        <div class="user-org" id="user-managed" style="display:none">Managed by your organisation</div>
-      </div>
-    </div>
-
-    <!-- Password change form (hidden by default) -->
-    <div id="pw-change-section" style="display:none">
-      <div class="pw-change-card">
-        <div class="pw-change-title">Change Password</div>
-        <input type="password" id="pw-current" class="login-input pw-input" placeholder="Current password" />
-        <input type="password" id="pw-new" class="login-input pw-input" placeholder="New password (min 8 chars)" />
-        <input type="password" id="pw-confirm" class="login-input pw-input" placeholder="Confirm new password" />
-        <div class="pw-error" id="pw-error"></div>
-        <div class="pw-actions">
-          <button class="pw-btn pw-cancel" id="pw-cancel">Cancel</button>
-          <button class="pw-btn pw-save" id="pw-save">Save</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Carry (temporary entry point until the in-page panel ships) -->
-    <div class="carry" id="carry-section" style="display:none">
-      <div class="carry-title">Carry this chat to</div>
-      <div class="carry-targets" id="carry-targets"></div>
-      <div class="carry-status" id="carry-status"></div>
-    </div>
-
-    <div class="toast" id="toast"></div>
-
-    <!-- Footer -->
-    <div class="footer">
-      <button class="footer-btn" id="change-pw-btn">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-        </svg>
-        Change Password
+    <span class="pill" id="hdr-pill" hidden><span class="pill-dot"></span><span id="hdr-pill-text"></span></span>
+    <div class="hdr-actions" id="hdr-actions" hidden>
+      <button class="ibtn" type="button" id="console-btn" aria-label="Open console" hidden>
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-9 9M18 13v6H5V6h6"/></svg>
       </button>
-      <!-- Console button only for admins -->
-      <button class="footer-btn" id="console-btn" style="display:none">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>
+      <div class="menu-wrap">
+        <button class="ibtn" type="button" id="more-btn" aria-label="More" aria-haspopup="menu" aria-expanded="false">
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>
+        </button>
+        <div class="menu" id="more-menu" role="menu" hidden>
+          <button type="button" role="menuitem" id="menu-password">Change password</button>
+          <button type="button" role="menuitem" id="menu-toggle" hidden>Pause protection in this browser</button>
+          <button type="button" role="menuitem" id="menu-console" hidden>Open console</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- ── Signed out ── -->
+  <main id="view-signin" hidden>
+    <div class="si-hero">
+      <div class="ring ring-84 is-paused" id="si-ring" aria-hidden="true">
+        <svg width="84" height="84" viewBox="0 0 84 84" fill="none">
+          <circle class="ring-track" cx="42" cy="42" r="36" stroke-width="6"/>
+          <circle class="ring-arc" cx="42" cy="42" r="36" stroke-width="6" stroke-linecap="round"/>
         </svg>
-        Open heLLM Console
-      </button>
-      <button class="footer-btn signout-btn" id="signout-btn">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>
-        </svg>
-        Sign Out
+        <span class="ring-centre"><span class="ring-dot"></span>
+          <svg class="ring-check" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"/></svg>
+        </span>
+      </div>
+      <h1 class="si-title" id="si-title">Sign in</h1>
+      <p class="si-sub" id="si-sub">Rules are not enforced in this browser until you sign in.</p>
+    </div>
+
+    <form class="si-form" id="si-form" novalidate>
+      <div class="field">
+        <label for="login-email" class="label">Work email</label>
+        <input type="email" id="login-email" class="input" autocomplete="email" placeholder="you@company.com" />
+        <small class="helper ok" id="email-status"></small>
+      </div>
+      <div class="field">
+        <div class="label-row">
+          <label for="login-password" class="label">Password</label>
+          <a href="#" id="forgot-link" class="link-sm">Forgot?</a>
+        </div>
+        <div class="pw-wrap">
+          <input type="password" id="login-password" class="input" autocomplete="current-password" placeholder="Your heLLM password" />
+          <button type="button" class="ibtn pw-eye" id="pw-eye" aria-label="Show password" aria-pressed="false">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="error" id="login-error" role="alert"></div>
+      <button type="submit" class="btn primary block" id="login-btn" disabled>Sign in</button>
+      <p class="helper center" id="si-helper">Enter your password to continue.</p>
+    </form>
+
+    <div class="card success rise" id="si-success" hidden>
+      <ul class="checks" id="si-checks"></ul>
+      <button type="button" class="btn primary block" id="si-open">Open Guard</button>
+    </div>
+
+    <footer class="si-help" id="si-help">
+      <div><strong>Invited by your admin?</strong> Use the email and temporary password they sent you.</div>
+      <div><strong>New to heLLM?</strong> <a href="https://hellm.io/signup" target="_blank" rel="noopener">Create a workspace at hellm.io</a></div>
+    </footer>
+  </main>
+
+  <!-- ── Signed in ── -->
+  <main id="view-main" hidden>
+    <div class="notice rise" id="notice-temp" hidden>
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l9 16H3l9-16z"/><path d="M12 10v4M12 17.5v.5"/></svg>
+      <span>Temporary password in use. <a href="#" id="notice-set">Set your own</a></span>
+      <button class="ibtn ibtn-sm" type="button" id="notice-dismiss" aria-label="Dismiss">
+        <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
       </button>
     </div>
 
-  </div>
+    <section class="hero" id="hero" aria-live="polite">
+      <div class="ring ring-72 is-ok" id="main-ring" aria-hidden="true">
+        <svg width="72" height="72" viewBox="0 0 72 72" fill="none">
+          <circle class="ring-track" cx="36" cy="36" r="30" stroke-width="6"/>
+          <circle class="ring-arc" cx="36" cy="36" r="30" stroke-width="6" stroke-linecap="round"/>
+        </svg>
+        <span class="ring-centre"><span class="ring-dot"></span></span>
+      </div>
+      <div class="hero-text">
+        <span class="kicker" id="hero-kicker">Protected</span>
+        <span class="hero-title" id="hero-title">Loading…</span>
+        <span class="sync">
+          <span id="sync-text">Checking policy</span>
+          <button class="btn ghost xs" type="button" id="sync-btn">
+            <svg aria-hidden="true" id="sync-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 01-14 5.3M4 12a8 8 0 0114-5.3M18 3v4h-4M6 21v-4h4"/></svg>
+            <span id="sync-btn-text">Sync now</span>
+          </button>
+        </span>
+      </div>
+    </section>
+
+    <div class="stack" id="panel-main">
+      <div class="card mix" aria-label="Rules in force">
+        <div class="mix-row"><span class="dot block"></span><span>Block</span><b id="mix-block">0</b></div>
+        <div class="mix-row"><span class="dot warn"></span><span>Warn</span><b id="mix-warn">0</b></div>
+        <div class="mix-row"><span class="dot redact"></span><span>Redact</span><b id="mix-redact">0</b></div>
+        <div class="mix-foot"><span id="mix-total">0 rules · 0 platforms monitored</span><span class="ok-text" id="mix-today">0 today</span></div>
+      </div>
+
+      <section class="carry" aria-labelledby="carry-title">
+        <div class="carry-head">
+          <span class="section-label" id="carry-title">Carry this chat to</span>
+          <span class="faint">Checked by your rules first</span>
+        </div>
+        <div class="carry-targets" id="carry-targets"></div>
+        <div class="card rise" id="carry-progress" hidden>
+          <div class="carry-prog-head"><span id="carry-prog-title">Carrying</span><span class="faint num" id="carry-prog-pct">0%</span></div>
+          <div class="bar"><div class="bar-fill" id="carry-bar"></div></div>
+          <ol class="steps" id="carry-steps"></ol>
+          <p class="helper" id="carry-prog-note"></p>
+          <div class="carry-prog-actions" id="carry-prog-actions" hidden>
+            <button type="button" class="btn primary" id="carry-open">Open</button>
+            <button type="button" class="btn" id="carry-done">Done</button>
+          </div>
+        </div>
+        <p class="helper" id="carry-note" hidden></p>
+        <button type="button" class="link-btn" id="carry-choose">Choose messages and tools…</button>
+      </section>
+
+      <div class="card activity" id="activity" hidden>
+        <span class="dot" id="act-dot"></span>
+        <span class="term" id="act-term"></span>
+        <span class="act-text" id="act-text"></span>
+        <a href="#" id="act-link" hidden>All activity</a>
+      </div>
+    </div>
+
+    <section class="stack rise" id="panel-carry" aria-labelledby="pc-title" hidden>
+      <div class="pc-head">
+        <button class="ibtn" type="button" id="pc-back" aria-label="Back">
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>
+        </button>
+        <span class="pc-title" id="pc-title">Carry this chat</span>
+        <span class="faint num" id="pc-count"></span>
+      </div>
+
+      <div id="pc-loading" class="helper">Reading the conversation…</div>
+      <div id="pc-error" class="error" role="alert"></div>
+
+      <div id="pc-body" hidden>
+        <div class="section-label">1 · Messages</div>
+        <div class="chips" role="group" aria-label="Quick select" id="pc-chips">
+          <button type="button" class="chip" data-pick="all">All</button>
+          <button type="button" class="chip" data-pick="none">None</button>
+          <button type="button" class="chip" data-pick="user">Only mine</button>
+          <button type="button" class="chip" data-pick="assistant" id="pc-chip-ai">Only AI</button>
+        </div>
+        <ul class="turns" id="pc-turns" aria-label="Messages in this chat"></ul>
+
+        <div class="section-label">2 · Send to</div>
+        <div class="targets" role="group" aria-label="Send to" id="pc-targets"></div>
+        <div class="field">
+          <label for="pc-note" class="label">Note for the next AI <span class="opt">(optional)</span></label>
+          <input id="pc-note" class="input" maxlength="500" placeholder="For example: continue with the pricing section" />
+        </div>
+        <div class="row-end">
+          <span class="faint grow">Checked by your rules first</span>
+          <button type="button" class="btn" id="pc-cancel">Cancel</button>
+          <button type="button" class="btn primary" id="pc-go" disabled>Carry</button>
+        </div>
+      </div>
+    </section>
+
+    <form class="stack rise" id="panel-pw" novalidate hidden>
+      <div class="section-label">Change password</div>
+      <div class="field">
+        <label for="pw-current" class="label">Current password</label>
+        <input type="password" id="pw-current" class="input" autocomplete="current-password" />
+      </div>
+      <div class="field">
+        <label for="pw-new" class="label">New password</label>
+        <input type="password" id="pw-new" class="input" autocomplete="new-password" placeholder="At least 8 characters" />
+      </div>
+      <div class="field">
+        <label for="pw-confirm" class="label">Confirm new password</label>
+        <input type="password" id="pw-confirm" class="input" autocomplete="new-password" />
+      </div>
+      <div class="error" id="pw-error" role="alert"></div>
+      <div class="row-end">
+        <button type="button" class="btn" id="pw-cancel">Cancel</button>
+        <button type="submit" class="btn primary" id="pw-save">Save password</button>
+      </div>
+    </form>
+
+    <footer class="acct" id="acct">
+      <span class="avatar" id="user-avatar" aria-hidden="true"></span>
+      <div class="acct-text">
+        <span class="acct-name" id="user-name"></span>
+        <span class="acct-email" id="user-email-display"></span>
+      </div>
+      <span class="faint" id="user-managed" hidden>Managed</span>
+      <button class="btn ghost" type="button" id="signout-btn">Sign out</button>
+    </footer>
+  </main>
+
+  <div class="toast" id="toast" role="status"></div>
 
   <script src="popup.js"></script>
 </body>

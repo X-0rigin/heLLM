@@ -11,7 +11,8 @@ export const MSG = {
 
   // Transfer (ported from Bearer)
   CAPTURE_REQUEST:    'CAPTURE_REQUEST',     // ui → bg: capture the sender's tab
-  CAPTURE_FROM_TAB:   'CAPTURE_FROM_TAB',    // bg → content: run handler.capture()
+  CAPTURE_FROM_TAB:   'CAPTURE_FROM_TAB',    // bg/popup → content: run handler.capture() (no server call)
+  SCROLL_TO_MESSAGE:  'SCROLL_TO_MESSAGE',   // popup → content: scroll the chat to turn `index`
   CAPTURE_RESULT:     'CAPTURE_RESULT',      // bg → ui (reply type)
   TRANSFER_REQUEST:   'TRANSFER_REQUEST',    // ui → bg: render + open target tab(s)
   INJECT_REQUEST:     'INJECT_REQUEST',      // bg → content (target tab)

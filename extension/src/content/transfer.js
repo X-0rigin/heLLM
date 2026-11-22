@@ -33,6 +33,12 @@ export function initTransfer() {
       return false;
     }
 
+    if (msg?.type === MSG.SCROLL_TO_MESSAGE) {
+      try { handler.scrollToMessage(Number(msg.index)); sendResponse({ ok: true }); }
+      catch (err) { sendResponse({ ok: false, error: err?.message || 'Scroll failed' }); }
+      return false;
+    }
+
     if (msg?.type === MSG.INJECT_REQUEST) {
       const fileMode = msg.mode === 'file';
       (async () => {
@@ -44,7 +50,7 @@ export function initTransfer() {
               framingText: msg.framingText || '',
             });
           } else {
-            handler.inject(msg.content);
+            await handler.inject(msg.content);
           }
           sendResponse({ ok: true, platform, mode: fileMode ? 'file' : 'paste' });
         } catch (err) {

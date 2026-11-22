@@ -1,7 +1,8 @@
 const express = require('express');
 const db = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
-const { sendInviteEmail } = require('../services/email');
+const { sendInviteEmail, sendAdminPasswordResetEmail } = require('../services/email');
+const { logEvent } = require('../services/audit');
 const { emailProblem } = require('../services/validation');
 const { hashPassword, tempPassword } = require('../services/password');
 
@@ -386,9 +387,24 @@ router.patch('/:id', requireAuth, requireRole('admin'), async (req, res) => {
   }
 });
 
+// Sets a new temporary password (CSPRNG) that must be changed at next sign-in,
+// and clears any outstanding reset link. Returns the plaintext once.
+async function issueTempPassword(userId, orgId, q = db.query) {
+  const temp = tempPassword();
+  await q(
+    `UPDATE users SET password = $1, password_needs_reset = true,
+            password_reset_token = NULL, password_reset_expires = NULL
+      WHERE id = $2 AND org_id = $3`,
+    [await hashPassword(temp), userId, orgId]
+  );
+  return temp;
+}
+
 // ── POST /api/users/:id/resend-invite ─────────────────────────────────────────
 // Issues a new temporary password and emails it. Refused once the member has
-// signed in, so a resend can never lock out someone using their account.
+// signed in, so a resend can never lock out someone using their account (use
+// reset-password for that). If the email cannot be sent, the new password is
+// returned once so the admin can share it; it is never lost.
 router.post('/:id/resend-invite', requireAuth, requireRole('admin'), async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'Invalid id' });
@@ -403,20 +419,57 @@ router.post('/:id/resend-invite', requireAuth, requireRole('admin'), async (req,
     const user = rows[0];
     if (user.status !== 'active') return res.status(409).json({ error: 'This user is deactivated', code: 'user_inactive' });
     if (user.last_login_at || user.extension_seen_at) {
-      return res.status(409).json({ error: `${user.email} has already signed in. Ask them to use "Forgot password" instead.`, code: 'already_signed_in' });
+      return res.status(409).json({ error: `${user.email} has already signed in. Use Reset password instead.`, code: 'already_signed_in' });
     }
 
-    const temp = tempPassword();
-    await db.query(
-      'UPDATE users SET password = $1, password_needs_reset = true WHERE id = $2 AND org_id = $3',
-      [await hashPassword(temp), user.id, orgId]
-    );
-    const sent = await invite(user, temp, orgId, await orgName(orgId));
-    if (!sent) return res.status(502).json({ error: 'The invitation email could not be sent', code: 'email_failed' });
-    res.json({ success: true, message: `Invitation sent to ${user.email}` });
+    const temp = await issueTempPassword(user.id, orgId);
+    const emailSent = await invite(user, temp, orgId, await orgName(orgId));
+    res.json({ email: user.email, emailSent, ...(emailSent ? {} : { tempPassword: temp }) });
   } catch (err) {
     console.error('[users] resend-invite error:', err.message);
     res.status(500).json({ error: 'Failed to resend invite' });
+  }
+});
+
+// ── POST /api/users/:id/reset-password ────────────────────────────────────────
+// An admin issues a new temporary password for a member who lost theirs. The
+// old password stops working at once; sessions already signed in last until
+// they expire. Emailed when possible, otherwise returned once to the admin.
+// Only the owner can reset the owner. Audited.
+router.post('/:id/reset-password', requireAuth, requireRole('admin'), async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'Invalid id' });
+  const orgId = req.user.org_id;
+
+  try {
+    const { rows: [user] } = await db.query(
+      `SELECT u.id, u.email, u.name, u.status, u.auth_kind, m.role
+         FROM users u LEFT JOIN memberships m ON m.user_id = u.id AND m.org_id = u.org_id
+        WHERE u.id = $1 AND u.org_id = $2`, [id, orgId]);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    if (user.auth_kind === 'device') return res.status(409).json({ error: 'This account has no password', code: 'no_password' });
+    if (user.status !== 'active') return res.status(409).json({ error: 'This user is deactivated', code: 'user_inactive' });
+    if (user.role === 'owner' && user.id !== req.user.id) {
+      return res.status(409).json({ error: 'Only the owner can reset the owner\'s password', code: 'owner_protected' });
+    }
+
+    // The new password and its audit entry commit together; email goes after.
+    const temp = await db.withTransaction(async (client) => {
+      const t = await issueTempPassword(user.id, orgId, client.query.bind(client));
+      await logEvent({ client, req, orgId, userId: req.user.id, eventType: 'user.password_reset', resourceType: 'user', resourceId: user.id, details: { email: user.email } });
+      return t;
+    });
+    let emailSent = false;
+    try {
+      await sendAdminPasswordResetEmail({ email: user.email, name: user.name, tempPassword: temp, orgName: await orgName(orgId) });
+      emailSent = true;
+    } catch (err) {
+      console.error('[users] reset email failed for', user.email, '-', err.message);
+    }
+    res.json({ email: user.email, emailSent, ...(emailSent ? {} : { tempPassword: temp }) });
+  } catch (err) {
+    console.error('[users] reset-password error:', err.message);
+    res.status(500).json({ error: 'Internal server error' });
   }
 });
 

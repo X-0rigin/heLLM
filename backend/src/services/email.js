@@ -402,8 +402,27 @@ async function sendViolationAlert({ to, orgName, violationId, action, ruleLabel,
   });
 }
 
+// A new temporary password set by a workspace admin.
+async function sendAdminPasswordResetEmail({ email, name, tempPassword, orgName }) {
+  const firstName = esc(name ? name.split(' ')[0] : '');
+  const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Your heLLM password was reset</title></head>
+  <body style="margin:0;padding:24px;background:#F4F6F5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:14px;color:#15201A;">
+    <div style="max-width:520px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E6E3;border-radius:12px;padding:24px;">
+      <p style="margin:0 0 4px;font-size:12px;color:#66706B;">${esc(orgName || 'heLLM')}</p>
+      <h1 style="margin:0 0 16px;font-size:18px;">Your password was reset</h1>
+      <p style="margin:0 0 12px;">Hi${firstName ? ' ' + firstName : ''}, an administrator of your workspace set a new temporary password for your heLLM account.</p>
+      <p style="margin:0 0 4px;color:#66706B;">Email: ${esc(email)}</p>
+      <p style="margin:0 0 16px;color:#66706B;">Temporary password: <strong style="color:#15201A;font-family:'JetBrains Mono',ui-monospace,monospace;">${esc(tempPassword)}</strong></p>
+      <p style="margin:0 0 16px;">Sign in to the heLLM Guard extension with it. You will be asked to choose a new password.</p>
+      <p style="margin:0;font-size:12px;color:#8A938E;">If you did not expect this, contact your workspace administrator.</p>
+    </div>
+  </body></html>`;
+  return requireResend().emails.send({ from: FROM, to: email, subject: 'Your heLLM password was reset', html });
+}
+
 module.exports = {
   esc,
+  sendAdminPasswordResetEmail,
   sendViolationAlert,
   sendInviteEmail,
   sendPasswordResetEmail,

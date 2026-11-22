@@ -1,7 +1,8 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Plus, Upload, Search, Pencil, MoreHorizontal, X } from 'lucide-react'
+import { Plus, Upload, Search, Pencil, X } from 'lucide-react'
 import api from '../lib/api'
+import MoreMenu from '../components/ui/MoreMenu'
 import Button from '../components/ui/Button'
 import Dialog from '../components/ui/Dialog'
 import FilterMenu from '../components/ui/FilterMenu'
@@ -9,7 +10,8 @@ import { Toast } from '../components/Controls'
 import UserDialog from '../components/users/UserDialog'
 import ImportUsersDialog from '../components/users/ImportUsersDialog'
 import CredentialsDialog from '../components/users/CredentialsDialog'
-import { ROLE_TILES, ROLE_LABEL, extensionState, canResend } from '../components/users/userModel'
+import { ROLE_TILES, ROLE_LABEL, extensionState, canResend, canResetPassword } from '../components/users/userModel'
+import { useAuth } from '../lib/auth'
 import { initials } from '../lib/violationView'
 import { relativeTime } from '../lib/time'
 
@@ -36,29 +38,14 @@ function Cell({ label, value, extra, caption, valueColor, last }) {
   )
 }
 
-function RowMenu({ user, onView, onResend, onToggleActive }) {
-  const [open, setOpen] = useState(false)
-  const ref = useRef(null)
-  useEffect(() => {
-    if (!open) return
-    const close = (e) => { if (!ref.current?.contains(e.target)) setOpen(false) }
-    const esc = (e) => { if (e.key === 'Escape') setOpen(false) }
-    document.addEventListener('mousedown', close)
-    document.addEventListener('keydown', esc)
-    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc) }
-  }, [open])
-  const item = (label, fn, cls) => <button type="button" role="menuitem" className={cls} onClick={() => { setOpen(false); fn() }}>{label}</button>
+function RowMenu({ user, canReset, onView, onResend, onReset, onToggleActive }) {
   return (
-    <div ref={ref} style={{ position: 'relative' }}>
-      <button type="button" className="ds-ibtn" aria-label={`More actions for ${user.email}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)}><MoreHorizontal size={16} /></button>
-      {open && (
-        <div className="ds-menu" role="menu" style={{ minWidth: 180 }}>
-          {item('View profile', onView)}
-          {canResend(user) && item('Resend invitation', onResend)}
-          {user.role !== 'owner' && (user.status === 'active' ? item('Deactivate', onToggleActive, 'danger') : item('Reactivate', onToggleActive))}
-        </div>
-      )}
-    </div>
+    <MoreMenu label={`More actions for ${user.email}`} minWidth={180} items={[
+      { label: 'View profile', onSelect: onView },
+      { label: 'Resend invitation', onSelect: onResend, hidden: !canResend(user) },
+      { label: 'Reset password', onSelect: onReset, hidden: !canReset },
+      { label: user.status === 'active' ? 'Deactivate' : 'Reactivate', onSelect: onToggleActive, danger: user.status === 'active', hidden: user.role === 'owner' },
+    ]} />
   )
 }
 
@@ -88,6 +75,7 @@ const apiError = (e, fallback) => {
 
 export default function Users() {
   const navigate = useNavigate()
+  const { user: me } = useAuth()
   const [users, setUsers] = useState([])
   const [groups, setGroups] = useState([])
   const [loading, setLoading] = useState(true)
@@ -144,17 +132,40 @@ export default function Users() {
 
   const afterSave = (message, creds) => { notify(message); if (creds) setCredentials(creds); load() }
 
+  // Runs a credential action per member. Emailed passwords are counted; any the
+  // server could not email come back once and are shown to the admin.
+  async function issueCredentials(list, path, nouns) {
+    let emailed = 0
+    const creds = []
+    const failed = []
+    for (const u of list) {
+      try {
+        const { data } = await api.post(`/users/${u.id}/${path}`)
+        if (data.emailSent) emailed++
+        else creds.push({ email: data.email, tempPassword: data.tempPassword })
+      } catch (e) { failed.push(e.response?.data?.error || u.email) }
+    }
+    if (creds.length) setCredentials(creds)
+    load()
+    const parts = []
+    if (emailed) parts.push(`${emailed} ${nouns} emailed`)
+    if (creds.length) parts.push(`${creds.length} to share yourself`)
+    if (failed.length) throw new Error(`${parts.length ? parts.join(', ') + '. ' : ''}Failed: ${failed.join('; ')}`)
+    return parts.join(', ')
+  }
+
   async function resend(list) {
     const eligible = list.filter(canResend)
-    let sent = 0
-    const failed = []
-    for (const u of eligible) {
-      try { await api.post(`/users/${u.id}/resend-invite`); sent++ } catch (e) { failed.push(e.response?.data?.error || u.email) }
-    }
     const skipped = list.length - eligible.length
-    if (failed.length) throw new Error(`${sent} sent. Failed: ${failed.join('; ')}`)
-    notify(`${sent} invitation${sent === 1 ? '' : 's'} sent${skipped ? `, ${skipped} skipped (already signed in or deactivated)` : ''}`)
-    load()
+    const done = await issueCredentials(eligible, 'resend-invite', eligible.length === 1 ? 'invitation' : 'invitations')
+    notify(`${done || 'Nothing sent'}${skipped ? `. ${skipped} skipped (already signed in or deactivated)` : ''}`)
+  }
+
+  async function resetPasswords(list) {
+    const eligible = list.filter(u => canResetPassword(u, me?.id))
+    const skipped = list.length - eligible.length
+    const done = await issueCredentials(eligible, 'reset-password', eligible.length === 1 ? 'new password' : 'new passwords')
+    notify(`${done || 'Nothing reset'}${skipped ? `. ${skipped} skipped (deactivated, or the owner)` : ''}`)
   }
 
   async function setStatus(list, status) {
@@ -219,6 +230,7 @@ export default function Users() {
             <Button className="sm" onClick={() => setDialog({ kind: 'group' })} disabled={!groups.length} title={groups.length ? undefined : 'Create a group first'}>Add to group</Button>
             <Button className="sm" onClick={() => setDialog({ kind: 'role' })}>Change role</Button>
             <Button className="sm" onClick={() => setDialog({ kind: 'resend' })}>Resend invitation</Button>
+            <Button className="sm" onClick={() => setDialog({ kind: 'reset' })}>Reset password</Button>
             <Button className="sm danger" onClick={() => setDialog({ kind: 'deactivate' })}>Deactivate</Button>
             <button type="button" className="ds-ibtn" aria-label="Clear selection" onClick={() => setSelected(new Set())}><X size={16} /></button>
           </div>
@@ -281,8 +293,9 @@ export default function Users() {
                   </span>
                   <span role="cell" style={{ display: 'flex', justifyContent: 'flex-end', gap: 2 }}>
                     <button type="button" className="ds-ibtn" aria-label={`Edit ${u.email}`} onClick={() => setDialog({ kind: 'edit', user: u })}><Pencil size={15} /></button>
-                    <RowMenu user={u} onView={() => navigate(`/users/${u.id}`)}
+                    <RowMenu user={u} canReset={canResetPassword(u, me?.id)} onView={() => navigate(`/users/${u.id}`)}
                       onResend={() => resend([u]).catch(e => notify(e.message, 'error'))}
+                      onReset={() => setDialog({ kind: 'reset', list: [u] })}
                       onToggleActive={() => u.status === 'active' ? setDialog({ kind: 'deactivate', list: [u] }) : setStatus([u], 'active').catch(e => notify(e.message, 'error'))} />
                   </span>
                 </div>
@@ -316,6 +329,20 @@ export default function Users() {
           </p>
         </ChooseDialog>
       )}
+      {dialog?.kind === 'reset' && (() => {
+        const list = dialog.list ?? selectedUsers
+        const eligible = list.filter(u => canResetPassword(u, me?.id))
+        return (
+          <ChooseDialog title={list.length === 1 ? `Reset password for ${list[0].email}` : `Reset passwords for ${list.length} users`} confirm="Reset password"
+            onClose={() => setDialog(null)} onConfirm={() => resetPasswords(list)}
+            helper="Each member gets a new temporary password and must choose their own at next sign-in.">
+            <p style={{ margin: 0, fontSize: 14, color: 'var(--ds-text-2)' }}>
+              Their current password stops working immediately. It is emailed to them when email is available; otherwise you will see it once to share privately.
+              {eligible.length < list.length && ` ${list.length - eligible.length} selected will be skipped (deactivated, or the owner).`}
+            </p>
+          </ChooseDialog>
+        )
+      })()}
       {dialog?.kind === 'deactivate' && (() => {
         const list = dialog.list ?? selectedUsers
         return (

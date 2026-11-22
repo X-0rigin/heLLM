@@ -1,7 +1,8 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Plus, Search, Pencil, MoreHorizontal, Globe, Users, User, X } from 'lucide-react'
+import { Plus, Search, Pencil, Globe, Users, User, X } from 'lucide-react'
 import api from '../lib/api'
+import MoreMenu from '../components/ui/MoreMenu'
 import Button from '../components/ui/Button'
 import Switch from '../components/ui/Switch'
 import Dialog from '../components/ui/Dialog'
@@ -27,28 +28,11 @@ function TypeChip({ type }) {
 }
 
 function RowMenu({ rule, onToggle, onDelete }) {
-  const [open, setOpen] = useState(false)
-  const ref = useRef(null)
-  useEffect(() => {
-    if (!open) return
-    const close = (e) => { if (!ref.current?.contains(e.target)) setOpen(false) }
-    const esc = (e) => { if (e.key === 'Escape') setOpen(false) }
-    document.addEventListener('mousedown', close)
-    document.addEventListener('keydown', esc)
-    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc) }
-  }, [open])
   return (
-    <div ref={ref} style={{ position: 'relative' }}>
-      <button type="button" className="ds-ibtn" aria-label={`More actions for ${ruleName(rule)}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)}>
-        <MoreHorizontal size={16} />
-      </button>
-      {open && (
-        <div className="ds-menu" role="menu">
-          <button type="button" role="menuitem" onClick={() => { setOpen(false); onToggle() }}>{rule.enabled ? 'Pause rule' : 'Resume rule'}</button>
-          <button type="button" role="menuitem" className="danger" onClick={() => { setOpen(false); onDelete() }}>Delete rule</button>
-        </div>
-      )}
-    </div>
+    <MoreMenu label={`More actions for ${ruleName(rule)}`} items={[
+      { label: rule.enabled ? 'Pause rule' : 'Resume rule', onSelect: onToggle },
+      { label: 'Delete rule', onSelect: onDelete, danger: true },
+    ]} />
   )
 }
 

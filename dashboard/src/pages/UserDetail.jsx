@@ -1,13 +1,19 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import {
-  ArrowLeft, Pencil, UserX, Search, X,
+  ArrowLeft, Pencil, UserX, Search, X, KeyRound,
   ChevronLeft, ChevronRight, Calendar,
 } from 'lucide-react'
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts'
 import api from '../lib/api'
 import Badge from '../components/Badge'
 import Modal from '../components/Modal'
+import Dialog from '../components/ui/Dialog'
+import Button from '../components/ui/Button'
+import CredentialsDialog from '../components/users/CredentialsDialog'
+import { canResetPassword } from '../components/users/userModel'
+import { Toast } from '../components/Controls'
+import { useAuth } from '../lib/auth'
 import { SortIcon } from '../components/TableUtils'
 import {
   llmFromUrl, relativeTime, formatFull,
@@ -50,6 +56,37 @@ function startOfWeek() {
   d.setHours(0, 0, 0, 0)
   d.setDate(d.getDate() - d.getDay())
   return d
+}
+
+// ── Reset password ────────────────────────────────────────────────────────────
+// Issues a new temporary password (POST /users/:id/reset-password). Emailed
+// when possible; otherwise handed back once and shown to the admin.
+function ResetPasswordDialog({ user, onClose, onDone }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  async function go() {
+    setBusy(true); setError(null)
+    try {
+      const { data } = await api.post(`/users/${user.id}/reset-password`)
+      onDone(data)
+    } catch (e) {
+      setError(e.response?.data?.error || 'Could not reset the password.')
+      setBusy(false)
+    }
+  }
+  return (
+    <Dialog title={`Reset password for ${user.email}`} width={480} onClose={onClose}
+      helper="They get a new temporary password and must choose their own at next sign-in."
+      footer={<><span /><div style={{ display: 'flex', gap: 8 }}>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="primary" onClick={go} disabled={busy}>{busy ? 'Resetting…' : 'Reset password'}</Button>
+      </div></>}>
+      <p style={{ margin: 0, fontSize: 14, color: 'var(--ds-text-2)' }}>
+        Their current password stops working immediately. It is emailed to them when email is available; otherwise you will see it once to share privately.
+      </p>
+      {error && <p className="ds-error" role="alert" style={{ marginTop: 12 }}>{error}</p>}
+    </Dialog>
+  )
 }
 
 // ── Edit User Modal ────────────────────────────────────────────────────────────
@@ -607,6 +644,10 @@ export default function UserDetail() {
   const [tab,         setTab]         = useState('violations')
   const [editOpen,    setEditOpen]    = useState(false)
   const [suspendOpen, setSuspendOpen] = useState(false)
+  const [resetOpen,   setResetOpen]   = useState(false)
+  const [credentials, setCredentials] = useState(null)
+  const [toast,       setToast]       = useState(null)
+  const { user: me } = useAuth()
 
   // ── Fetch ─────────────────────────────────────────────────────────────────────
   const fetchUser = useCallback(async () => {
@@ -695,6 +736,15 @@ export default function UserDetail() {
             onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--border-input)'; e.currentTarget.style.color = 'var(--t2)' }}>
             <Pencil size={13} /> Edit User
           </button>
+          {canResetPassword(user, me?.id) && (
+            <button onClick={() => setResetOpen(true)}
+              className="flex items-center gap-1.5"
+              style={{ padding: '7px 14px', borderRadius: 8, fontSize: 13, fontWeight: 500, border: '1px solid var(--border-input)', background: 'transparent', color: 'var(--t2)', cursor: 'pointer' }}
+              onMouseEnter={e => { e.currentTarget.style.borderColor = 'var(--accent-border)'; e.currentTarget.style.color = 'var(--accent)' }}
+              onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--border-input)'; e.currentTarget.style.color = 'var(--t2)' }}>
+              <KeyRound size={13} /> Reset password
+            </button>
+          )}
           {user.status !== 'inactive' && (
             <button onClick={() => setSuspendOpen(true)}
               className="flex items-center gap-1.5"
@@ -830,6 +880,19 @@ export default function UserDetail() {
           onClose={() => setEditOpen(false)}
         />
       )}
+      {resetOpen && (
+        <ResetPasswordDialog
+          user={user}
+          onClose={() => setResetOpen(false)}
+          onDone={(data) => {
+            setResetOpen(false)
+            if (data.emailSent) { setToast(`New password emailed to ${data.email}`); setTimeout(() => setToast(null), 3000) }
+            else setCredentials([{ email: data.email, tempPassword: data.tempPassword }])
+          }}
+        />
+      )}
+      {credentials && <CredentialsDialog credentials={credentials} onClose={() => setCredentials(null)} />}
+      {toast && <Toast message={toast} type="success" />}
       {suspendOpen && (
         <SuspendModal
           user={user}

@@ -1,6 +1,7 @@
-import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
-import { Plus, Search, Pencil, MoreHorizontal, Info } from 'lucide-react'
+import { useState, useEffect, useMemo, useCallback } from 'react'
+import { Plus, Search, Pencil, Info } from 'lucide-react'
 import api from '../lib/api'
+import MoreMenu from '../components/ui/MoreMenu'
 import Button from '../components/ui/Button'
 import Dialog from '../components/ui/Dialog'
 import { Toast } from '../components/Controls'
@@ -28,28 +29,11 @@ function AccessSegment({ platform, disabled, onChange }) {
 }
 
 function RowMenu({ platform, onEdit, onDelete }) {
-  const [open, setOpen] = useState(false)
-  const ref = useRef(null)
-  useEffect(() => {
-    if (!open) return
-    const close = (e) => { if (!ref.current?.contains(e.target)) setOpen(false) }
-    const esc = (e) => { if (e.key === 'Escape') setOpen(false) }
-    document.addEventListener('mousedown', close)
-    document.addEventListener('keydown', esc)
-    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc) }
-  }, [open])
   return (
-    <div ref={ref} style={{ position: 'relative' }}>
-      <button type="button" className="ds-ibtn" aria-label={`More actions for ${platform.name}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)}>
-        <MoreHorizontal size={16} />
-      </button>
-      {open && (
-        <div className="ds-menu" role="menu">
-          <button type="button" role="menuitem" onClick={() => { setOpen(false); onEdit() }}>Edit platform</button>
-          <button type="button" role="menuitem" className="danger" onClick={() => { setOpen(false); onDelete() }}>Remove platform</button>
-        </div>
-      )}
-    </div>
+    <MoreMenu label={`More actions for ${platform.name}`} items={[
+      { label: 'Edit platform', onSelect: onEdit },
+      { label: 'Remove platform', onSelect: onDelete, danger: true },
+    ]} />
   )
 }
 

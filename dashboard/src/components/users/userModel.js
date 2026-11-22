@@ -17,3 +17,6 @@ export function extensionState(u, now = Date.now()) {
 
 // A member can be re-invited until they first sign in anywhere.
 export const canResend = (u) => u.status === 'active' && !u.last_login_at && !u.extension_seen_at && u.role !== 'owner'
+
+// Admins can reset any active member's password; only the owner resets the owner.
+export const canResetPassword = (u, meId) => u.status === 'active' && (u.role !== 'owner' || u.id === meId)

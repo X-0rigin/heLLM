@@ -139,7 +139,10 @@ test('resend refuses members who have signed in, and presence comes from policy 
   assert.equal(r.status, 409);
   assert.equal(r.body.code, 'already_signed_in');
   r = await call('POST', `/api/users/${ids.newUser}/resend-invite`);
-  assert.equal(r.status, 502, 'never signed in, so it tries; no email service in tests');
+  assert.equal(r.status, 200, 'never signed in, so it re-invites');
+  assert.equal(r.body.emailSent, false, 'no email service in tests');
+  const { rows: [pw] } = await db.query('SELECT password FROM users WHERE id = $1', [ids.newUser]);
+  assert.ok(await bcrypt.compare(r.body.tempPassword, pw.password), 'the new password is handed to the admin, not lost');
 
   const newTok = signToken({ userId: ids.newUser, email: 'new@u.test', orgId, role: 'admin' });
   assert.equal((await call('GET', '/api/policy', undefined, newTok)).status, 200);
@@ -167,4 +170,37 @@ test('editing a member replaces their groups atomically, within the org', async 
   assert.deepEqual(rows.map(x => x.group_id), [ids.g2], 'unchanged after a rejected edit');
   r = await call('PATCH', `/api/users/${ids.owner}`, { group_ids: [ids.g1] });
   assert.equal(r.status, 200, 'groups are not ownership; the owner can be placed in groups');
+});
+
+test('admins reset a lost password: emailed or shown once, audited, owner protected, org scoped', async () => {
+  await db.query(`UPDATE users SET password_reset_token = 'stale-link', password_reset_expires = NOW() + INTERVAL '1 hour' WHERE id = $1`, [ids.emp]);
+  let r = await call('POST', `/api/users/${ids.emp}/reset-password`);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.email, 'emp@u.test');
+  assert.equal(r.body.emailSent, false, 'no email service in tests');
+  assert.match(r.body.tempPassword, /^[A-HJ-NP-Za-km-np-z2-9]{14}$/);
+  const { rows: [u] } = await db.query('SELECT password, password_needs_reset, password_reset_token FROM users WHERE id = $1', [ids.emp]);
+  assert.ok(await bcrypt.compare(r.body.tempPassword, u.password));
+  assert.equal(u.password_needs_reset, true, 'must choose a new password at next sign-in');
+  assert.equal(u.password_reset_token, null, 'an older reset link stops working');
+  const audit = await db.query(`SELECT user_id, resource_id FROM audit_logs WHERE event_type = 'user.password_reset' AND org_id = $1`, [orgId]);
+  assert.deepEqual(audit.rows.map(a => [a.user_id, Number(a.resource_id)]), [[ids.owner, ids.emp]]);
+
+  // A signed-in member can be reset (resend would refuse them).
+  assert.equal((await call('POST', `/api/users/${ids.emp}/resend-invite`)).body.code, 'already_signed_in');
+
+  // Only the owner can reset the owner.
+  const adminTok = signToken({ userId: ids.newUser, email: 'new@u.test', orgId, role: 'admin' });
+  await db.query(`UPDATE memberships SET role = 'admin' WHERE user_id = $1`, [ids.newUser]);
+  r = await call('POST', `/api/users/${ids.owner}/reset-password`, undefined, adminTok);
+  assert.equal(r.status, 409);
+  assert.equal(r.body.code, 'owner_protected');
+  assert.equal((await call('POST', `/api/users/${ids.owner}/reset-password`)).status, 200, 'the owner can reset themselves');
+
+  assert.equal((await call('POST', `/api/users/${ids.otherAdmin}/reset-password`)).status, 404, 'another org');
+  assert.equal((await call('POST', `/api/users/${ids.emp}/reset-password`, undefined, otherTok)).status, 404);
+  assert.equal((await call('POST', `/api/users/${ids.newUser}/reset-password`, undefined, empTok)).status, 403);
+  await db.query(`UPDATE users SET status = 'inactive' WHERE id = $1`, [ids.emp]);
+  assert.equal((await call('POST', `/api/users/${ids.emp}/reset-password`)).body.code, 'user_inactive');
+  await db.query(`UPDATE users SET status = 'active' WHERE id = $1`, [ids.emp]);
 });

@@ -1,7 +1,8 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Download, Search, MoreHorizontal, X } from 'lucide-react'
+import { Download, Search, X } from 'lucide-react'
 import api from '../lib/api'
+import MoreMenu from '../components/ui/MoreMenu'
 import Button from '../components/ui/Button'
 import Dialog from '../components/ui/Dialog'
 import SegmentControl from '../components/ui/SegmentControl'
@@ -41,34 +42,14 @@ function SummaryCell({ dot, label, value, meaning, last }) {
 }
 
 function RowMenu({ v, onView, onStatus, onDelete }) {
-  const [open, setOpen] = useState(false)
-  const ref = useRef(null)
-  useEffect(() => {
-    if (!open) return
-    const close = (e) => { if (!ref.current?.contains(e.target)) setOpen(false) }
-    const esc = (e) => { if (e.key === 'Escape') setOpen(false) }
-    document.addEventListener('mousedown', close)
-    document.addEventListener('keydown', esc)
-    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc) }
-  }, [open])
-  const item = (label, fn, cls) => (
-    <button type="button" role="menuitem" className={cls} onClick={() => { setOpen(false); fn() }}>{label}</button>
-  )
   return (
-    <div ref={ref} style={{ position: 'relative' }}>
-      <button type="button" className="ds-ibtn" aria-label={`More actions for violation ${violationRef(v.id)}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)}>
-        <MoreHorizontal size={16} />
-      </button>
-      {open && (
-        <div className="ds-menu" role="menu">
-          {item('View details', onView)}
-          {v.status === 'resolved' ? item('Reopen', () => onStatus('open')) : item('Mark resolved', () => onStatus('resolved'))}
-          {v.status !== 'dismissed' && item('Dismiss', () => onStatus('dismissed'))}
-          {item('Export', () => exportViolationsCsv([v], `hellm-${violationRef(v.id)}.csv`))}
-          {item('Delete', onDelete, 'danger')}
-        </div>
-      )}
-    </div>
+    <MoreMenu label={`More actions for violation ${violationRef(v.id)}`} items={[
+      { label: 'View details', onSelect: onView },
+      v.status === 'resolved' ? { label: 'Reopen', onSelect: () => onStatus('open') } : { label: 'Mark resolved', onSelect: () => onStatus('resolved') },
+      { label: 'Dismiss', onSelect: () => onStatus('dismissed'), hidden: v.status === 'dismissed' },
+      { label: 'Export', onSelect: () => exportViolationsCsv([v], `hellm-${violationRef(v.id)}.csv`) },
+      { label: 'Delete', onSelect: onDelete, danger: true },
+    ]} />
   )
 }
 

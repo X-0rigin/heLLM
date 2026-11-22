@@ -1,6 +1,7 @@
-import { useState, useEffect, useRef } from 'react'
-import { Copy, Check, KeyRound, AlertTriangle, MoreHorizontal } from 'lucide-react'
+import { useState, useEffect } from 'react'
+import { Copy, Check, KeyRound, AlertTriangle } from 'lucide-react'
 import api from '../lib/api'
+import MoreMenu from './ui/MoreMenu'
 import Button from './ui/Button'
 import Dialog from './ui/Dialog'
 import SectionCard from './ui/SectionCard'
@@ -56,22 +57,7 @@ function Instructions({ plaintext }) {
 }
 
 function RowMenu({ k, onRevoke }) {
-  const [open, setOpen] = useState(false)
-  const ref = useRef(null)
-  useEffect(() => {
-    if (!open) return
-    const close = (e) => { if (!ref.current?.contains(e.target)) setOpen(false) }
-    const esc = (e) => { if (e.key === 'Escape') setOpen(false) }
-    document.addEventListener('mousedown', close)
-    document.addEventListener('keydown', esc)
-    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc) }
-  }, [open])
-  return (
-    <div ref={ref} style={{ position: 'relative' }}>
-      <button type="button" className="ds-ibtn" aria-label={`More actions for key ${k.label || k.id}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)}><MoreHorizontal size={16} /></button>
-      {open && <div className="ds-menu" role="menu"><button type="button" role="menuitem" className="danger" onClick={() => { setOpen(false); onRevoke() }}>Revoke key</button></div>}
-    </div>
-  )
+  return <MoreMenu label={`More actions for key ${k.label || k.id}`} items={[{ label: 'Revoke key', onSelect: onRevoke, danger: true }]} />
 }
 
 const GRID = 'minmax(0,1.4fr) 200px 120px 48px'

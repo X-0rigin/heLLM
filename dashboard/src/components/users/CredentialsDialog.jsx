@@ -12,7 +12,7 @@ export default function CredentialsDialog({ credentials, onClose }) {
   }
   return (
     <Dialog title={credentials.length === 1 ? 'Share these sign-in details' : `Share sign-in details for ${credentials.length} users`} width={520} onClose={onClose}
-      helper="No invitation email was sent. They will be asked to choose a new password at first sign-in."
+      helper="These could not be emailed. They will be asked to choose a new password at their next sign-in."
       footer={<><span className="ds-caption">These are not shown again.</span>
         <div style={{ display: 'flex', gap: 8 }}>
           <Button onClick={copy}>{copied ? 'Copied' : 'Copy all'}</Button>

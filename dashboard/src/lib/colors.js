@@ -52,10 +52,3 @@ export const LLM_COLORS = {
   Perplexity: '#dc2626',
   Unknown:    '#9ca3af',
 }
-
-// Stat card colors used on the Violations summary bar
-export const STAT_COLORS = {
-  critical: '#dc2626',
-  warnings: '#d97706',
-  logged:   '#2563eb',
-}

@@ -16,10 +16,25 @@ const envs = {
   },
 }
 
-const config = envs[mode]
-if (!config) {
+const preset = envs[mode]
+if (!preset) {
   console.error(`Unknown mode "${mode}". Use "dev" or "production".`)
   process.exit(1)
+}
+
+// Self-hosters point a production build at their own servers with
+// HELLM_API_BASE and HELLM_CONSOLE_URL; both must be https.
+const config = {
+  API_BASE:    process.env.HELLM_API_BASE    || preset.API_BASE,
+  CONSOLE_URL: process.env.HELLM_CONSOLE_URL || preset.CONSOLE_URL,
+}
+if (mode === 'production') {
+  for (const [key, value] of Object.entries(config)) {
+    if (!value.startsWith('https://')) {
+      console.error(`${key} must be an https URL for a production build, got "${value}".`)
+      process.exit(1)
+    }
+  }
 }
 
 // Local and store builds never share a folder, so a store build cannot replace

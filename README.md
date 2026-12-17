@@ -8,8 +8,9 @@
 
 **AI TRiSM for the enterprise.**
 
-[Website](https://hellm.io) · [Console](https://app.hellm.io) · [Deployment guide](docs/DEPLOY.md)
+[Website](https://hellm.io) · [Console](https://app.hellm.io) · [Self-hosting](docs/SELF-HOSTING.md) · [Contributing](CONTRIBUTING.md)
 
+![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-1B7A4C)
 ![Chrome extension](https://img.shields.io/badge/Chrome-MV3_extension-4285F4?logo=googlechrome&logoColor=white)
 ![Node.js](https://img.shields.io/badge/Node.js-22-339933?logo=nodedotjs&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
@@ -37,6 +38,8 @@ It sits between the employee and the LLM, scanning every outbound prompt for key
 - [Testing and CI](#testing-and-ci)
 - [Deployment](#deployment)
 - [Repository layout](#repository-layout)
+- [Open source and heLLM Cloud](#open-source-and-hellm-cloud)
+- [License](#license)
 
 ---
 
@@ -239,6 +242,18 @@ extension/    heLLM Guard browser extension
 docs/         Deployment, local testing and design notes
 assets/       Brand assets; logo specification in assets/brand/LOGO.md
 ```
+
+## Open source and heLLM Cloud
+
+heLLM is open source. You can run the whole platform yourself for free: see [docs/SELF-HOSTING.md](docs/SELF-HOSTING.md).
+
+**heLLM Cloud** is the same software, hosted and managed by us, with managed rollout, updates, backups and support. For heLLM Cloud and Enterprise, [talk to sales](https://hellm.io/contact).
+
+## License
+
+heLLM is licensed under the [GNU Affero General Public License v3.0](LICENSE). You may use, modify and self-host it freely. If you offer a modified version to others over a network, you must make your changes available under the same licence.
+
+The heLLM name and logo are trademarks and are not covered by the licence. Contributions are welcome under the terms in [CONTRIBUTING.md](CONTRIBUTING.md); security reports go to [SECURITY.md](SECURITY.md).
 
 ---
 

@@ -19,6 +19,7 @@ import GroupDetail from './pages/GroupDetail'
 import Notifications from './pages/Notifications'
 import CarryAccess from './pages/CarryAccess'
 import AuthCallback from './pages/AuthCallback'
+import Usage from './pages/Usage'
 
 function Protected({ children }) {
   const { isAuthed } = useAuth()
@@ -85,6 +86,9 @@ export default function App() {
             } />
             <Route path="/notifications" element={
               <Protected><Layout><Notifications /></Layout></Protected>
+            } />
+            <Route path="/owner/usage" element={
+              <Protected><Layout><Usage /></Layout></Protected>
             } />
           </Routes>
         </BrowserRouter>

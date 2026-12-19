@@ -14,6 +14,7 @@ const SECTIONS = {
   '/settings': 'Workspace',
   '/rules': 'Protection', '/llms': 'Protection', '/carry-access': 'Protection',
   '/users': 'Directory', '/groups': 'Directory',
+  '/owner': 'heLLM',
 }
 
 const PAGE_TITLES = {
@@ -221,6 +222,7 @@ export default function Header() {
     '/users':  'User Detail',
     '/groups': 'Group Detail',
     '/search': 'Search Results',
+    '/owner':  'Real installs',
   }
   const isDetail = location.pathname.split('/').length > 2
   const title    = isDetail

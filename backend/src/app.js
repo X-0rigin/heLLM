@@ -16,6 +16,7 @@ const settingsRoutes   = require('./routes/settings');
 const usersRoutes      = require('./routes/users');
 const groupsRoutes     = require('./routes/groups');
 const searchRoutes     = require('./routes/search');
+const ownerRoutes      = require('./routes/owner');
 const contactRoutes    = require('./routes/contact');
 const devicesRoutes    = require('./routes/devices');
 const contextsRoutes   = require('./routes/contexts');
@@ -218,6 +219,7 @@ app.use('/api/users',      usersRoutes);
 app.use('/api/groups',     groupsRoutes);
 app.use('/api/contact',    contactRoutes);
 app.use('/api/search',     searchRoutes);
+app.use('/api/owner',      ownerRoutes);
 
 // ── Error handlers ────────────────────────────────────────────────────────────
 app.use((_req, res) => res.status(404).json({ error: 'Not found' }));

@@ -6,6 +6,7 @@ const db        = require('../db');
 const { requireAuth } = require('../middleware/auth');
 const { sendPasswordResetEmail, sendWelcomeEmail } = require('../services/email');
 const { seedOrg } = require('../services/seedOrg');
+const { isPlatformOwner } = require('../services/owner');
 const { signToken, verifyTokenSignatureOnly } = require('../services/tokens');
 const { emailProblem } = require('../services/validation');
 const { logEvent } = require('../services/audit');
@@ -438,6 +439,8 @@ router.get('/me', requireAuth, async (req, res) => {
       trial_ends_at: row.trial_ends_at || null,
       subscription_status: row.subscription_status || null,
       plan: row.plan || null,
+      // Platform owners see the owner-only usage page in the console.
+      is_platform_owner: isPlatformOwner(req.user),
     };
 
     res.json({ user });

@@ -1,9 +1,13 @@
-// Owner-only usage figures across every organisation: how many real browsers
-// installed and run heLLM Guard. The extension registers itself with the API on
-// install and update (devices) and fetches policy every minute while running
-// (users.extension_seen_at), so these are actual installs, unlike store
-// install counts. Aggregates only: no emails, names or organisation details
-// ever leave this route.
+// Owner-only views across every organisation, for the people who run heLLM.
+//
+// /stats: how many real browsers installed and run heLLM Guard. The extension
+// registers itself with the API on install and update (devices) and fetches
+// policy every minute while running (users.extension_seen_at), so these are
+// actual installs, unlike store install counts. Aggregates only.
+//
+// /signups: one row per team workspace with its account owner's name and
+// email, the customer contact heLLM needs to run the service. Other members'
+// details, violations and prompts never leave these routes.
 //
 // Authorisation: requireOwner (services/owner.js), not requireRole. Cross-
 // tenant data is deliberately readable here, and only here, by platform owners.
@@ -42,6 +46,38 @@ router.get('/stats', requireAuth, requireOwner, async (req, res) => {
     res.json({ totals: totals.rows[0], daily: daily.rows, versions: versions.rows, days: DAYS });
   } catch (err) {
     console.error('[owner] stats error:', err.message);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+const SIGNUPS_LIMIT = 200;
+
+router.get('/signups', requireAuth, requireOwner, async (req, res) => {
+  try {
+    // The account owner is the workspace's earliest owner membership, falling
+    // back to its earliest admin for workspaces created before memberships.
+    const { rows } = await db.query(`
+      SELECT o.id, o.name, o.created_at,
+             owner.name  AS owner_name,
+             owner.email AS owner_email,
+             (SELECT count(*) FROM users u WHERE u.org_id = o.id AND u.auth_kind = 'password')::int AS members,
+             (SELECT count(*) FROM users u WHERE u.org_id = o.id
+                AND u.extension_seen_at > NOW() - INTERVAL '30 days')::int                       AS active_browsers_30d
+        FROM organisations o
+        LEFT JOIN LATERAL (
+          SELECT u.name, u.email
+            FROM users u
+            LEFT JOIN memberships m ON m.user_id = u.id AND m.org_id = o.id
+           WHERE u.org_id = o.id AND u.auth_kind = 'password' AND (m.role = 'owner' OR u.role = 'admin')
+           ORDER BY (m.role = 'owner') DESC NULLS LAST, u.created_at, u.id
+           LIMIT 1
+        ) owner ON true
+       WHERE o.kind = 'team'
+       ORDER BY o.created_at DESC
+       LIMIT $1`, [SIGNUPS_LIMIT]);
+    res.json({ signups: rows, limit: SIGNUPS_LIMIT });
+  } catch (err) {
+    console.error('[owner] signups error:', err.message);
     res.status(500).json({ error: 'Internal server error' });
   }
 });

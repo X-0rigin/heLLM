@@ -1,6 +1,7 @@
-// Owner-only usage stats: who may see them (platform owners listed in
-// PLATFORM_OWNER_EMAILS, nobody else, nobody when unset), what they count
-// across organisations, and that no personal data leaves the route.
+// Owner-only views: who may see them (platform owners listed in
+// PLATFORM_OWNER_EMAILS, nobody else, nobody when unset), what the stats count
+// across organisations, that stats carry no personal data, and that sign-ups
+// expose each workspace's account owner but never its other members.
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { db, resetDb, startApp } = require('./helpers');
@@ -24,8 +25,9 @@ before(async () => {
        VALUES ($1, 'x', 'admin', $2, true${extra ? `, '${extra}'` : ''}) RETURNING id`, [email, org])).rows[0].id;
     const owner = await user('owner@hellm.test', team);
     const admin = await user('admin@customer.test', other);
+    const member = (await c.query(`INSERT INTO users (email, password, role, org_id, extension_seen_at) VALUES ('staff@customer.test','x','employee',$1, NOW()) RETURNING id`, [other])).rows[0].id;
     const suspended = await user('former@hellm.test', team, 'suspended');
-    await c.query(`INSERT INTO memberships (user_id, org_id, role) VALUES ($1,$3,'owner'), ($2,$4,'owner'), ($5,$3,'owner')`, [owner, admin, team, other, suspended]);
+    await c.query(`INSERT INTO memberships (user_id, org_id, role) VALUES ($1,$3,'owner'), ($2,$4,'owner'), ($5,$3,'owner'), ($6,$4,'employee')`, [owner, admin, team, other, suspended, member]);
 
     // Three anonymous installs: two today and running, one 40 days ago and idle.
     const install = async (n, createdAt, seenAt, version) => {
@@ -69,11 +71,11 @@ test('owners see counts across all organisations, matched case-insensitively', a
   assert.equal(status, 200);
   assert.equal(body.totals.installs_total, 3);
   assert.equal(body.totals.installs_30d, 2);
-  assert.equal(body.totals.active_1d, 1);
-  assert.equal(body.totals.active_7d, 2);
+  assert.equal(body.totals.active_1d, 2, 'one install plus the customer member checking in today');
+  assert.equal(body.totals.active_7d, 3);
   assert.equal(body.totals.team_workspaces, 2);
   assert.equal(body.totals.personal_workspaces, 3);
-  assert.equal(body.totals.accounts, 3, 'password accounts only, not anonymous devices');
+  assert.equal(body.totals.accounts, 4, 'password accounts only, not anonymous devices');
   assert.equal(body.daily.length, 30);
   assert.equal(body.daily.at(-1).installs, 2, 'today');
   assert.equal(body.daily.reduce((n, d) => n + d.installs, 0), 2, 'the 40-day-old install is outside the window');
@@ -86,4 +88,19 @@ test('the response carries no emails, names or organisation details', async () =
   const text = JSON.stringify(body);
   assert.ok(!text.includes('@'), 'no email addresses');
   assert.ok(!/Owner Co|Customer|Personal/.test(text), 'no organisation names');
+});
+
+test('sign-ups list team workspaces with their account owner, never other members', async () => {
+  process.env.PLATFORM_OWNER_EMAILS = 'owner@hellm.test';
+  assert.equal((await get('/api/owner/signups', adminTok)).status, 404, 'customer admins cannot see sign-ups');
+  const { status, body } = await get('/api/owner/signups', ownerTok);
+  assert.equal(status, 200);
+  assert.equal(body.signups.length, 2, 'team workspaces only, not personal device workspaces');
+  const customer = body.signups.find(s => s.name === 'Customer');
+  assert.equal(customer.owner_email, 'admin@customer.test');
+  assert.equal(customer.members, 2);
+  assert.equal(customer.active_browsers_30d, 1);
+  const text = JSON.stringify(body);
+  assert.ok(!text.includes('staff@customer.test'), 'other members are never listed');
+  assert.ok(!text.includes('anonymous.hellm.invalid'), 'device identities are never listed');
 });

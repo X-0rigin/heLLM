@@ -5,7 +5,8 @@ import { useAuth } from '../lib/auth'
 import KpiCell from '../components/overview/KpiCell'
 
 // Owner-only: real heLLM Guard installs across every organisation, from the
-// extension's own registrations with the API (not Chrome Web Store counts).
+// extension's own registrations with the API (not Chrome Web Store counts),
+// and team sign-ups with each workspace's account owner.
 // The API answers 404 to anyone who is not a platform owner; this page only
 // hides itself for a smoother experience.
 
@@ -44,12 +45,13 @@ function Card({ title, children }) {
 export default function Usage() {
   const { user } = useAuth()
   const [data, setData] = useState(null)
+  const [signups, setSignups] = useState(null)
   const [error, setError] = useState('')
 
   useEffect(() => {
     if (!user?.is_platform_owner) return
-    api.get('/owner/stats')
-      .then(r => setData(r.data))
+    Promise.all([api.get('/owner/stats'), api.get('/owner/signups')])
+      .then(([stats, s]) => { setData(stats.data); setSignups(s.data) })
       .catch(() => setError('Could not load usage figures.'))
   }, [user?.is_platform_owner])
 
@@ -83,6 +85,44 @@ export default function Usage() {
           <Card title={`Installs per day, last ${data.days} days (UTC)`}>
             <InstallsChart daily={data.daily} />
           </Card>
+
+          {signups && (
+            <Card title={`Sign-ups (${signups.signups.length}${signups.signups.length === signups.limit ? '+' : ''} team workspace${signups.signups.length === 1 ? '' : 's'})`}>
+              {signups.signups.length === 0 ? <p className="ds-caption" style={{ margin: 0 }}>No team workspaces yet.</p> : (
+                <div style={{ overflowX: 'auto' }}>
+                  <table style={{ width: '100%', minWidth: 640, borderCollapse: 'collapse', fontSize: 13 }}>
+                    <thead>
+                      <tr style={{ color: 'var(--ds-text-3)', textAlign: 'left' }}>
+                        <th scope="col" style={{ fontWeight: 500, padding: '6px 12px 6px 0' }}>Workspace</th>
+                        <th scope="col" style={{ fontWeight: 500, padding: '6px 12px 6px 0' }}>Account owner</th>
+                        <th scope="col" style={{ fontWeight: 500, padding: '6px 12px 6px 0' }}>Signed up</th>
+                        <th scope="col" style={{ fontWeight: 500, padding: '6px 0', textAlign: 'right' }}>Members</th>
+                        <th scope="col" style={{ fontWeight: 500, padding: '6px 0', textAlign: 'right' }}>Active browsers, 30 days</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {signups.signups.map(w => (
+                        <tr key={w.id} style={{ borderTop: '1px solid var(--ds-hairline)' }}>
+                          <td style={{ padding: '8px 12px 8px 0', fontWeight: 500 }}>{w.name}</td>
+                          <td style={{ padding: '8px 12px 8px 0' }}>
+                            {w.owner_email ? (
+                              <span style={{ display: 'flex', flexDirection: 'column' }}>
+                                {w.owner_name && <span>{w.owner_name}</span>}
+                                <a className="ds-link" href={`mailto:${w.owner_email}`}>{w.owner_email}</a>
+                              </span>
+                            ) : <span className="ds-caption">No owner</span>}
+                          </td>
+                          <td style={{ padding: '8px 12px 8px 0' }}>{new Date(w.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</td>
+                          <td className="ds-num" style={{ padding: '8px 0', textAlign: 'right' }}>{w.members}</td>
+                          <td className="ds-num" style={{ padding: '8px 0', textAlign: 'right' }}>{w.active_browsers_30d}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Card>
+          )}
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16 }}>
             <Card title="Days with activity">
@@ -132,7 +172,7 @@ export default function Usage() {
 
           <p className="ds-caption" style={{ margin: 0 }}>
             Includes your own test browsers. Each install registers once per browser; reinstalling in a new
-            browser profile counts again.
+            browser profile counts again. Anonymous installs have no email; only workspace account owners are listed.
           </p>
         </>
       )}

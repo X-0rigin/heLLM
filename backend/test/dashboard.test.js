@@ -44,6 +44,10 @@ test('admin only, validated range and timezone', async () => {
   assert.equal((await get('?tz=Not/AZone')).status, 400);
   assert.equal((await get("?tz=UTC';DROP")).status, 400);
   assert.equal((await get('?days=90&tz=Asia/Kolkata')).status, 200);
+  // Chrome in India sends the superseded name; it must still load (Postgres 18 drops it).
+  const calcutta = await get('?tz=Asia/Calcutta');
+  assert.equal(calcutta.status, 200);
+  assert.equal((await calcutta.json()).timezone, 'Asia/Kolkata');
 });
 
 test('kpis count calendar periods and blocks, scoped to the org', async () => {

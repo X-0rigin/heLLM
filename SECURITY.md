@@ -10,7 +10,13 @@ Email **support@hellm.io** with the subject line `Security`. Please include:
 - steps to reproduce,
 - the impact you believe it has.
 
-Please do **not** open a public GitHub issue for a security problem, and give us a reasonable time to fix it before you disclose it. We will acknowledge your report, keep you updated, and credit you if you wish.
+Please report privately. Do **not** open a public GitHub issue for a security problem, and give us a reasonable time to fix it before you disclose it.
+
+## What to expect
+
+- We aim to send a first response within **72 hours**.
+- We will keep you updated while we investigate and fix the issue.
+- We will credit you in the fix if you wish.
 
 ## Scope
 

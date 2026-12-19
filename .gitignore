@@ -70,6 +70,17 @@ web_modules/
 .env.*
 !.env.example
 
+# Keys and secret material
+*.pem
+*.key
+*.p12
+secrets/
+
+# Commercial code lives in a private repository (docs/open-core.md); never
+# commit it here, even by accident.
+/commercial/
+/enterprise/
+
 # parcel-bundler cache (https://parceljs.org/)
 .cache
 .parcel-cache

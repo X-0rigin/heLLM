@@ -28,6 +28,8 @@ const PAGE_TITLES = {
   '/settings':      'Settings',
   '/search':        'Search',
   '/notifications': 'Notifications',
+  '/owner/usage':   'Real installs',
+  '/owner/contact': 'Contact requests',
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
@@ -222,12 +224,10 @@ export default function Header() {
     '/users':  'User Detail',
     '/groups': 'Group Detail',
     '/search': 'Search Results',
-    '/owner':  'Real installs',
   }
   const isDetail = location.pathname.split('/').length > 2
-  const title    = isDetail
-    ? (subPages[pathKey] ?? PAGE_TITLES[pathKey] ?? 'heLLM')
-    : (PAGE_TITLES[location.pathname] ?? 'heLLM')
+  const title    = PAGE_TITLES[location.pathname]
+    ?? (isDetail ? (subPages[pathKey] ?? PAGE_TITLES[pathKey] ?? 'heLLM') : 'heLLM')
   const section = SECTIONS[pathKey] ?? 'Dashboard'
 
   // ── Search state ────────────────────────────────────────────────────────────

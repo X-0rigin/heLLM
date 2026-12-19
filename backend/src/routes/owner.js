@@ -9,6 +9,9 @@
 // email, the customer contact heLLM needs to run the service. Other members'
 // details, violations and prompts never leave these routes.
 //
+// /contact-messages: what visitors sent through the hellm.io contact form,
+// with a handled flag so owners can work through them.
+//
 // Authorisation: requireOwner (services/owner.js), not requireRole. Cross-
 // tenant data is deliberately readable here, and only here, by platform owners.
 const express = require('express');
@@ -78,6 +81,49 @@ router.get('/signups', requireAuth, requireOwner, async (req, res) => {
     res.json({ signups: rows, limit: SIGNUPS_LIMIT });
   } catch (err) {
     console.error('[owner] signups error:', err.message);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+const MESSAGES_LIMIT = 200;
+
+router.get('/contact-messages', requireAuth, requireOwner, async (req, res) => {
+  try {
+    const [list, open] = await Promise.all([
+      db.query(`
+        SELECT id, created_at, name, email, company, topic, message, handled_at
+          FROM contact_messages
+         ORDER BY created_at DESC
+         LIMIT $1`, [MESSAGES_LIMIT]),
+      db.query(`SELECT count(*)::int AS count FROM contact_messages WHERE handled_at IS NULL`),
+    ]);
+    res.json({ messages: list.rows, open: open.rows[0].count, limit: MESSAGES_LIMIT });
+  } catch (err) {
+    console.error('[owner] contact messages error:', err.message);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Body: { handled: boolean }. Marks a message handled (or open again).
+router.patch('/contact-messages/:id', requireAuth, requireOwner, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid id', code: 'validation_failed' });
+  if (typeof req.body?.handled !== 'boolean') {
+    return res.status(400).json({ error: 'handled must be true or false', code: 'validation_failed' });
+  }
+  try {
+    const { rows } = await db.query(
+      `UPDATE contact_messages
+          SET handled_at = CASE WHEN $2 THEN NOW() ELSE NULL END,
+              handled_by = CASE WHEN $2 THEN $3::int ELSE NULL END
+        WHERE id = $1
+        RETURNING id, handled_at`,
+      [id, req.body.handled, req.user.id]
+    );
+    if (!rows.length) return res.status(404).json({ error: 'Not found', code: 'not_found' });
+    res.json(rows[0]);
+  } catch (err) {
+    console.error('[owner] contact message update error:', err.message);
     res.status(500).json({ error: 'Internal server error' });
   }
 });

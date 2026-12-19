@@ -16,6 +16,7 @@ const ICON = {
   users:      <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c0-3.5 3-6 6.5-6s6.5 2.5 6.5 6" /><path d="M16 4.5a3.5 3.5 0 010 7M21.5 20c0-3-2-5.2-4.8-5.8" /></>,
   groups:     <><rect x="3" y="4" width="8" height="8" rx="2" /><rect x="13" y="12" width="8" height="8" rx="2" /><path d="M13 8h4a2 2 0 012 2v2M11 16H7a2 2 0 01-2-2v-2" /></>,
   usage:      <><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></>,
+  contact:    <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 7l9 6 9-6" /></>,
   settings:   <><circle cx="12" cy="12" r="3" /><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8" /></>,
 }
 
@@ -52,16 +53,19 @@ export default function Sidebar() {
   const { user } = useAuth()
   const [openCount, setOpenCount] = useState(0)
   const [rules, setRules] = useState(null)
+  const [openContacts, setOpenContacts] = useState(0)
+  const isOwner = !!user?.is_platform_owner
 
   useEffect(() => {
     const load = () => {
       api.get('/violations/stats', { params: { tz: browserTimezone() } }).then(r => setOpenCount(r.data.open)).catch(() => {})
       api.get('/rules').then(r => setRules(r.data.rules.filter(x => x.enabled).length)).catch(() => {})
+      if (isOwner) api.get('/owner/contact-messages').then(r => setOpenContacts(r.data.open)).catch(() => {})
     }
     load()
     const t = setInterval(load, REFRESH_MS)
     return () => clearInterval(t)
-  }, [])
+  }, [isOwner])
 
   return (
     <nav aria-label="Main" className="ds-sidebar">
@@ -92,9 +96,10 @@ export default function Sidebar() {
       </Group>
 
       {/* Platform owners only (PLATFORM_OWNER_EMAILS on the API). */}
-      {user?.is_platform_owner && (
+      {isOwner && (
         <Group label="heLLM">
           <Item to="/owner/usage" icon="usage" label="Real installs" />
+          <Item to="/owner/contact" icon="contact" label="Contact requests" count={openContacts} />
         </Group>
       )}
 

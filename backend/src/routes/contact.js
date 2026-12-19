@@ -1,5 +1,6 @@
 const express   = require('express');
 const rateLimit = require('express-rate-limit');
+const db = require('../db');
 const { sendContactMessage } = require('../services/email');
 
 const router = express.Router();
@@ -14,8 +15,9 @@ const contactLimiter = rateLimit({
   message: { error: 'Too many messages from this IP. Please email support@hellm.io directly.' },
 });
 
-// POST /api/contact — public form submission.
-// Sends the message to CONTACT_INBOX_EMAIL (defaults to support@hellm.io).
+// POST /api/contact: public form submission. The message is stored first, so
+// platform owners can read it in the console even if the notification email to
+// CONTACT_INBOX_EMAIL (default support@hellm.io) fails.
 router.post('/', contactLimiter, async (req, res) => {
   const { name, email, company, topic, message, website } = req.body || {};
 
@@ -56,20 +58,32 @@ router.post('/', contactLimiter, async (req, res) => {
     return res.status(400).json({ error: 'Invalid topic' });
   }
 
+  const entry = {
+    name:    name.trim(),
+    email:   email.toLowerCase().trim(),
+    company: company ? company.trim() : null,
+    topic,
+    message: message.trim(),
+  };
+
   try {
-    await sendContactMessage({
-      name:    name.trim(),
-      email:   email.toLowerCase().trim(),
-      company: company ? company.trim() : null,
-      topic,
-      message: message.trim(),
-    });
-    console.log('[contact] Message from', email);
-    res.json({ success: true });
+    await db.query(
+      `INSERT INTO contact_messages (name, email, company, topic, message) VALUES ($1, $2, $3, $4, $5)`,
+      [entry.name, entry.email, entry.company, entry.topic, entry.message]
+    );
   } catch (err) {
-    console.error('[contact] send failed:', err.message);
-    res.status(500).json({ error: 'Failed to send your message. Please email support@hellm.io directly.' });
+    console.error('[contact] store failed:', err.message);
+    return res.status(500).json({ error: 'Failed to send your message. Please email support@hellm.io directly.' });
   }
+
+  // Stored, so a failed notification only delays the reply; it does not lose
+  // the message.
+  try {
+    await sendContactMessage(entry);
+  } catch (err) {
+    console.error('[contact] notification email failed:', err.message);
+  }
+  res.json({ success: true });
 });
 
 module.exports = router;
